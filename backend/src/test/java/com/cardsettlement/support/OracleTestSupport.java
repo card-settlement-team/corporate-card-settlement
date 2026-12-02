@@ -1,0 +1,85 @@
+package com.cardsettlement.support;
+
+import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.time.Instant;
+
+import javax.sql.DataSource;
+
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.oracle.OracleContainer;
+
+import com.cardsettlement.common.config.ClockConfig;
+
+/**
+ * Oracle Free 컨테이너를 테스트 전체에서 하나 띄우고, 앱은 CCS_APP, Flyway는 CCS_OWNER로 붙임.
+ * 테스트 메서드에 @Transactional을 붙이지 않음. 실제 커밋·락·UNIQUE로 검증
+ */
+@SpringBootTest
+@Import(OracleTestSupport.TestClockConfig.class)
+public abstract class OracleTestSupport {
+
+    protected static final String OWNER_USER = "CCS_OWNER";
+    protected static final String OWNER_PASSWORD = "ccs_owner_test";
+    protected static final String APP_USER = "CCS_APP";
+    protected static final String APP_PASSWORD = "ccs_app_test";
+
+    protected static final OracleContainer ORACLE = new OracleContainer("gvenzl/oracle-free:23-slim-faststart");
+
+    static {
+        ORACLE.start();
+        createAccounts();
+    }
+
+    @DynamicPropertySource
+    static void databaseProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", ORACLE::getJdbcUrl);
+        registry.add("spring.datasource.username", () -> APP_USER);
+        registry.add("spring.datasource.password", () -> APP_PASSWORD);
+        registry.add("spring.flyway.url", ORACLE::getJdbcUrl);
+        registry.add("spring.flyway.user", () -> OWNER_USER);
+        registry.add("spring.flyway.password", () -> OWNER_PASSWORD);
+    }
+
+    protected static JdbcTemplate ownerJdbc() {
+        DataSource dataSource = new DriverManagerDataSource(ORACLE.getJdbcUrl(), OWNER_USER, OWNER_PASSWORD);
+        return new JdbcTemplate(dataSource);
+    }
+
+    private static void createAccounts() {
+        try (Connection connection = DriverManager.getConnection(ORACLE.getJdbcUrl(), "system", ORACLE.getPassword());
+             Statement statement = connection.createStatement()) {
+            String script = new ClassPathResource("db/create-accounts.sql").getContentAsString(StandardCharsets.UTF_8);
+            for (String sql : script.split(";")) {
+                String body = sql.lines().filter(line -> !line.startsWith("--")).reduce("", (a, b) -> a + "\n" + b).trim();
+                if (!body.isEmpty()) {
+                    statement.execute(body);
+                }
+            }
+        } catch (SQLException | java.io.IOException e) {
+            throw new IllegalStateException("테스트 DB 계정 생성 실패", e);
+        }
+    }
+
+    @TestConfiguration
+    public static class TestClockConfig {
+
+        @Bean
+        @Primary
+        public TestClock testClock() {
+            return new TestClock(Instant.parse("2026-12-08T01:00:00Z"), ClockConfig.ZONE);
+        }
+    }
+}

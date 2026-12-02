@@ -1,0 +1,16 @@
+# 돈이 움직이는 경로는 코드 오너 승인 뒤 merge (develop 룰셋: 코드 오너 리뷰 필수)
+# 두 사람 중 PR 작성자가 아닌 쪽이 승인함. 박서준 PR → 조성우, 조성우 PR → 박서준
+
+/backend/src/main/java/com/cardsettlement/common/idempotency/   @SUNGWOO_GITHUB_ID @SEOJUN_GITHUB_ID
+/backend/src/main/java/com/cardsettlement/approval/             @SUNGWOO_GITHUB_ID @SEOJUN_GITHUB_ID
+/backend/src/main/java/com/cardsettlement/ledger/               @SUNGWOO_GITHUB_ID @SEOJUN_GITHUB_ID
+/backend/src/main/java/com/cardsettlement/closing/              @SUNGWOO_GITHUB_ID @SEOJUN_GITHUB_ID
+/backend/src/main/java/com/cardsettlement/recon/                @SUNGWOO_GITHUB_ID @SEOJUN_GITHUB_ID
+/backend/src/main/java/com/cardsettlement/transfer/             @SUNGWOO_GITHUB_ID @SEOJUN_GITHUB_ID
+/backend/src/main/resources/mapper/approval/                    @SUNGWOO_GITHUB_ID @SEOJUN_GITHUB_ID
+/backend/src/main/resources/mapper/ledger/                      @SUNGWOO_GITHUB_ID @SEOJUN_GITHUB_ID
+/backend/src/main/resources/mapper/closing/                     @SUNGWOO_GITHUB_ID @SEOJUN_GITHUB_ID
+/backend/src/main/resources/mapper/recon/                       @SUNGWOO_GITHUB_ID @SEOJUN_GITHUB_ID
+/backend/src/main/resources/mapper/transfer/                    @SUNGWOO_GITHUB_ID @SEOJUN_GITHUB_ID
+/backend/src/main/resources/mapper/common/                      @SUNGWOO_GITHUB_ID @SEOJUN_GITHUB_ID
+/backend/src/main/resources/db/migration/                       @SUNGWOO_GITHUB_ID @SEOJUN_GITHUB_ID
