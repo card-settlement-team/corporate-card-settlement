@@ -218,7 +218,7 @@ class IdempotencyExecutorTest extends OracleTestSupport {
     }
 
     @Test
-    @DisplayName("느린 요청이 30초를 넘겨 넘겨받히면, 느린 요청의 업무 쓰기는 롤백되고 업무는 한 번만 반영된다")
+    @DisplayName("느린 요청이 30초를 넘겨 다른 요청이 처리를 넘겨받으면, 느린 요청의 업무 쓰기는 롤백되고 업무는 한 번만 반영된다")
     void slowRequestLosesAfterTakeOver() throws Exception {
         String key = newKey();
         CountDownLatch slowEntered = new CountDownLatch(1);
