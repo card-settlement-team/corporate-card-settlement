@@ -1,4 +1,28 @@
 services:
+  oracle-db:
+    image: gvenzl/oracle-free:23-slim-faststart
+    container_name: card-settlement-oracle
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${ORACLE_PORT:-1521}:1521"
+    environment:
+      ORACLE_PASSWORD: ${ORACLE_PASSWORD:?ORACLE_PASSWORD is required}
+      DB_OWNER_USER: ${DB_OWNER_USER:-CCS_OWNER}
+      DB_OWNER_PASSWORD: ${DB_OWNER_PASSWORD:?DB_OWNER_PASSWORD is required}
+      DB_APP_USER: ${DB_APP_USER:-CCS_APP}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:?DB_APP_PASSWORD is required}
+    volumes:
+      - oracle_data:/opt/oracle/oradata
+      - ./infra/oracle/init:/container-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "healthcheck.sh"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    networks:
+      - card-settlement-net
+
   postgres-db:
     image: postgres:16-alpine
     container_name: card-settlement-mock-postgres
@@ -31,6 +55,7 @@ services:
       - card-settlement-net
 
 volumes:
+  oracle_data:
   mock_postgres_data:
 
 networks:
