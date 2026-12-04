@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cardsettlement.ledger.mapper.JournalEntryMapper">
+
+    <!-- ROW EXCLUSIVE끼리는 충돌 없음(승인끼리 안 막힘). 마감 시작의 SHARE와만 충돌 -->
+    <update id="lockForEntryCreation">
+        /* JournalEntryMapper.lockForEntryCreation */
+        LOCK TABLE journal_entry IN ROW EXCLUSIVE MODE
+    </update>
+
+    <!-- MISMATCH는 다시 실행할 달이라 열린 달로 봄. ux_closing_run_active로 달마다 많아야 1행 -->
+    <select id="selectClosingStatus" resultType="string">
+        /* JournalEntryMapper.selectClosingStatus */
+        SELECT run_status
+          FROM closing_run
+         WHERE closing_month = #{closingMonth}
+           AND run_status IN ('CLOSING', 'CONFIRMED')
+    </select>
+
+    <select id="nextJournalEntryId" resultType="long">
+        /* JournalEntryMapper.nextJournalEntryId */
+        SELECT seq_journal_entry.NEXTVAL FROM DUAL
+    </select>
+
+    <!-- 결의당 정상 전표 1장은 ux_journal_entry_claim_normal이 한 번 더 막음 -->
+    <insert id="insertEntry">
+        /* JournalEntryMapper.insertEntry */
+        INSERT INTO journal_entry (
+               journal_entry_id, entry_no, entry_type, entry_date, accounting_month,
+               source_claim_id, description, created_by)
+        VALUES (
+               #{journalEntryId}, #{entryNo}, 'NORMAL', #{entryDate}, #{accountingMonth},
+               #{sourceClaimId}, #{description}, #{createdBy})
+    </insert>
+
+    <insert id="insertLine">
+        /* JournalEntryMapper.insertLine */
+        INSERT INTO journal_line (
+               journal_line_id, journal_entry_id, line_no, account_code, debit_credit_type, amount,
+               department_code, card_company_code, card_transaction_id, created_by)
+        VALUES (
+               seq_journal_line.NEXTVAL, #{journalEntryId}, #{lineNo}, #{accountCode}, #{debitCreditType}, #{amount},
+               #{departmentCode}, #{cardCompanyCode}, #{cardTransactionId}, #{createdBy})
+    </insert>
+</mapper>

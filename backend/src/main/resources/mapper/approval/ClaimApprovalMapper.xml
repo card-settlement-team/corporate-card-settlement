@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cardsettlement.approval.mapper.ClaimApprovalMapper">
+
+    <resultMap id="expenseClaim" type="com.cardsettlement.approval.domain.ExpenseClaim">
+        <constructor>
+            <arg column="claim_id" javaType="_long"/>
+            <arg column="writer_member_id" javaType="_long"/>
+            <arg column="approver_member_id" javaType="java.lang.Long"/>
+            <arg column="claim_status" javaType="string"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="claimItem" type="com.cardsettlement.approval.domain.ClaimItem">
+        <constructor>
+            <arg column="card_transaction_id" javaType="_long"/>
+            <arg column="card_company_code" javaType="string"/>
+            <arg column="account_code" javaType="string"/>
+            <arg column="department_code" javaType="string"/>
+            <arg column="transacted_at" javaType="java.time.LocalDateTime"/>
+            <arg column="total_amount" javaType="java.math.BigDecimal"/>
+            <arg column="supply_amount" javaType="java.math.BigDecimal"/>
+            <arg column="vat_amount" javaType="java.math.BigDecimal"/>
+            <arg column="canceled" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <!-- 동시 승인·반려는 이 행에서 줄을 섬. 먼저 커밋한 쪽 결과를 뒤 요청이 다시 읽음 -->
+    <select id="selectForUpdate" resultMap="expenseClaim">
+        /* ClaimApprovalMapper.selectForUpdate */
+        SELECT claim_id, writer_member_id, approver_member_id, claim_status
+          FROM expense_claim
+         WHERE claim_id = #{claimId}
+           FOR UPDATE
+    </select>
+
+    <!-- 취소는 원 승인과 같은 (카드사, 승인번호)로 들어옴 -->
+    <select id="selectItems" resultMap="claimItem">
+        /* ClaimApprovalMapper.selectItems */
+        SELECT ct.card_transaction_id, ct.card_company_code, i.account_code, cc.department_code,
+               ct.transacted_at, ct.total_amount, ct.supply_amount, ct.vat_amount,
+               CASE WHEN EXISTS (SELECT 1
+                                   FROM card_transaction cx
+                                  WHERE cx.card_company_code = ct.card_company_code
+                                    AND cx.approval_no = ct.approval_no
+                                    AND cx.transaction_type = 'CANCEL')
+                    THEN 1 ELSE 0 END AS canceled
+          FROM expense_claim_item i
+          JOIN card_transaction ct ON ct.card_transaction_id = i.card_transaction_id
+          JOIN corporate_card cc ON cc.card_id = ct.card_id
+         WHERE i.claim_id = #{claimId}
+         ORDER BY ct.card_transaction_id
+    </select>
+
+    <update id="updateDecision">
+        /* ClaimApprovalMapper.updateDecision */
+        UPDATE expense_claim
+           SET claim_status = #{claimStatus},
+               decided_at = #{decidedAt},
+               updated_at = SYSTIMESTAMP,
+               updated_by = #{loginId}
+         WHERE claim_id = #{claimId}
+           AND claim_status = 'SUBMITTED'
+    </update>
+
+    <insert id="insertHistory">
+        /* ClaimApprovalMapper.insertHistory */
+        INSERT INTO approval_history (
+               approval_history_id, claim_id, action_type, actor_member_id, reason, acted_at, created_by)
+        VALUES (
+               seq_approval_history.NEXTVAL, #{claimId}, #{actionType}, #{actorMemberId}, #{reason}, #{actedAt}, #{loginId})
+    </insert>
+</mapper>
