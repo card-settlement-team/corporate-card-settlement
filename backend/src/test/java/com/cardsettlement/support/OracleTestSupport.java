@@ -53,6 +53,10 @@ public abstract class OracleTestSupport {
         registry.add("spring.flyway.password", () -> OWNER_PASSWORD);
         // 5분 주기 수신이 테스트 중에 끼어들면 card_transaction 건수가 흔들림
         registry.add("card.collect.schedule-enabled", () -> "false");
+        // 다른 테스트가 넣어 둔 CLOSING 행을 기동 때 재시작하면 그 테스트 데이터가 바뀜
+        registry.add("closing.resume-on-startup", () -> "false");
+        // 마감 테스트가 적은 전표로도 청크 여러 개와 청크 사이 중단을 거치게 함
+        registry.add("closing.chunk-size", () -> "2");
     }
 
     protected static JdbcTemplate ownerJdbc() {
