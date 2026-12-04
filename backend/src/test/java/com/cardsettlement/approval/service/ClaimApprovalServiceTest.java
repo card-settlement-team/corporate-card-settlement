@@ -31,11 +31,12 @@ import org.springframework.transaction.support.TransactionTemplate;
 import com.cardsettlement.approval.domain.ClaimItem;
 import com.cardsettlement.approval.dto.ClaimDecisionResult;
 import com.cardsettlement.approval.mapper.ClaimApprovalMapper;
-import com.cardsettlement.approval.service.ApprovalFixture.CardTx;
-import com.cardsettlement.approval.service.ApprovalFixture.SubmittedClaim;
 import com.cardsettlement.common.error.BusinessException;
 import com.cardsettlement.common.error.ErrorCode;
 import com.cardsettlement.ledger.service.JournalEntryService;
+import com.cardsettlement.support.ApprovalFixture;
+import com.cardsettlement.support.ApprovalFixture.CardTx;
+import com.cardsettlement.support.ApprovalFixture.SubmittedClaim;
 import com.cardsettlement.support.OracleTestSupport;
 
 class ClaimApprovalServiceTest extends OracleTestSupport {
@@ -62,29 +63,20 @@ class ClaimApprovalServiceTest extends OracleTestSupport {
             new SingleConnectionDataSource(ORACLE.getJdbcUrl(), OWNER_USER, OWNER_PASSWORD, true);
     private static final JdbcTemplate OWNER_JDBC = new JdbcTemplate(OWNER_DATA_SOURCE);
 
-    private final ApprovalFixture fixture = new ApprovalFixture(OWNER_JDBC);
+    private static final String CREATED_BY = "TEST-P3";
+
+    private final ApprovalFixture fixture = new ApprovalFixture(OWNER_JDBC, CREATED_BY);
 
     @AfterEach
     void deleteClosingRuns() {
         OWNER_JDBC.update("DELETE FROM closing_run WHERE created_by = 'TEST-P3'");
     }
 
-    // 컨테이너를 다른 테스트 클래스와 같이 씀. 남겨 두면 카드 내역 테스트의 card_transaction 삭제가 FK에 걸림. 자식부터 지움
+    // 컨테이너를 다른 테스트 클래스와 같이 씀. 남겨 두면 카드 내역 테스트의 card_transaction 삭제가 FK에 걸림
     @AfterAll
     static void deleteFixtureData() {
-        String claims = "SELECT claim_id FROM expense_claim WHERE created_by = 'TEST-P3'";
         try {
-            OWNER_JDBC.update("DELETE FROM journal_line WHERE journal_entry_id IN "
-                    + "(SELECT journal_entry_id FROM journal_entry WHERE source_claim_id IN (" + claims + "))");
-            OWNER_JDBC.update("DELETE FROM journal_entry WHERE source_claim_id IN (" + claims + ")");
-            OWNER_JDBC.update("DELETE FROM approval_history WHERE claim_id IN (" + claims + ")");
-            OWNER_JDBC.update("DELETE FROM expense_claim_item WHERE claim_id IN (" + claims + ")");
-            OWNER_JDBC.update("DELETE FROM expense_claim_allocation WHERE claim_id IN (" + claims + ")");
-            OWNER_JDBC.update("DELETE FROM expense_claim WHERE created_by = 'TEST-P3'");
-            OWNER_JDBC.update("DELETE FROM card_transaction WHERE created_by = 'TEST-P3'");
-            OWNER_JDBC.update("DELETE FROM corporate_card WHERE created_by = 'TEST-P3'");
-            OWNER_JDBC.update("DELETE FROM member WHERE created_by = 'TEST-P3'");
-            OWNER_JDBC.update("DELETE FROM department WHERE created_by = 'TEST-P3'");
+            new ApprovalFixture(OWNER_JDBC, CREATED_BY).deleteCreatedData();
         } finally {
             OWNER_DATA_SOURCE.destroy();
         }
@@ -260,7 +252,7 @@ class ClaimApprovalServiceTest extends OracleTestSupport {
     @DisplayName("취소된 카드 내역이 담긴 결의는 승인하지 않는다 (409, 반려 후 수정)")
     void canceledTransactionBlocksApproval() {
         SubmittedClaim claim = fixture.submittedClaim(new CardTx(DEC_1, 11000, 10000, 1000));
-        fixture.cancel(claim, claim.cardTransactionIds().get(0));
+        fixture.cancel(claim.cardTransactionIds().get(0), LocalDateTime.of(2026, 12, 2, 9, 0));
 
         assertError(ErrorCode.CLAIM_HAS_CANCELED_TRANSACTION,
                 () -> approvalService.approve(claim.claimId(), claim.approverId(), claim.approverLoginId()));

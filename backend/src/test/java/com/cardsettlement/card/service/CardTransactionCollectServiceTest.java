@@ -31,8 +31,12 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
+import com.cardsettlement.approval.service.ClaimApprovalService;
 import com.cardsettlement.card.dto.CollectResult;
 import com.cardsettlement.common.external.ExternalCallException;
+import com.cardsettlement.support.ApprovalFixture;
+import com.cardsettlement.support.ApprovalFixture.CardTx;
+import com.cardsettlement.support.ApprovalFixture.SubmittedClaim;
 import com.cardsettlement.support.OracleTestSupport;
 import com.cardsettlement.support.TestClock;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -62,6 +66,9 @@ class CardTransactionCollectServiceTest extends OracleTestSupport {
 
     @Autowired
     MockMvc mockMvc;
+
+    @Autowired
+    ClaimApprovalService approvalService;
 
     @BeforeEach
     void setUp() {
@@ -237,6 +244,35 @@ class CardTransactionCollectServiceTest extends OracleTestSupport {
         mockMvc.perform(post("/api/admin/card-transactions/collect"))
                 .andExpect(status().isBadGateway())
                 .andExpect(jsonPath("$.code").value("EXTERNAL_CALL_FAILED"));
+    }
+
+    @Test
+    @DisplayName("승인돼 전표가 있는 거래의 취소를 받으면 같은 수신에서 반대 분개를 만든다")
+    void collectCreatesReversalForCanceledTransaction() {
+        String createdBy = "TEST-P4-CARD";
+        ApprovalFixture fixture = new ApprovalFixture(ownerJdbc(), createdBy);
+        try {
+            SubmittedClaim claim = fixture.submittedClaim(
+                    new CardTx(LocalDateTime.of(2026, 12, 1, 12, 31, 5), 33000, 30000, 3000));
+            long originalEntryId = approvalService.approve(claim.claimId(), claim.approverId(), claim.approverLoginId())
+                    .journalEntryId();
+            Map<String, Object> canceled = cancel(fixture.approvalNo(claim.cardTransactionIds().get(0)),
+                    "2026-12-08T09:40:01+09:00");
+            canceled.put("cardRefNo", "REF" + claim.cardId());
+            replyItems(canceled);
+
+            CollectResult result = collectService.collect(createdBy);
+
+            assertThat(result.savedCount()).isEqualTo(1);
+            Map<String, Object> reversal = ownerJdbc().queryForMap("SELECT e.entry_type, c.transaction_type "
+                    + "FROM journal_entry e JOIN card_transaction c ON c.card_transaction_id = e.reversal_card_transaction_id "
+                    + "WHERE e.original_entry_id = ?", originalEntryId);
+            assertThat(reversal.get("ENTRY_TYPE")).isEqualTo("REVERSAL");
+            assertThat(reversal.get("TRANSACTION_TYPE")).isEqualTo("CANCEL");
+        } finally {
+            // 다음 테스트의 card_transaction 전체 삭제가 분개 줄 FK에 걸리지 않게 이 테스트 데이터를 먼저 지움
+            fixture.deleteCreatedData();
+        }
     }
 
     private List<CollectResult> collectConcurrently(int threads) throws Exception {
