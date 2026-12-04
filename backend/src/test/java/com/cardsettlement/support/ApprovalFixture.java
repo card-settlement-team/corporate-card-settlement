@@ -4,6 +4,7 @@ import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -65,6 +66,24 @@ public class ApprovalFixture {
         return new SubmittedClaim(claimId, departmentCode, writerId, approverId, "login" + approverId, cardId, transactionIds);
     }
 
+    public String newDepartment() {
+        String departmentCode = "A" + next("seq_member");
+        owner.update("INSERT INTO department (department_code, department_name, created_by, updated_by) "
+                + "VALUES (?, '배부테스트부서', ?, ?)", departmentCode, createdBy, createdBy);
+        return departmentCode;
+    }
+
+    /**
+     * 결의의 부서 배부 비율을 바꿈. 상신 기능(백엔드 B)이 저장하는 expense_claim_allocation을 대신 채움.
+     */
+    public void allocate(long claimId, Map<String, Integer> ratesByDepartment) {
+        owner.update("DELETE FROM expense_claim_allocation WHERE claim_id = ?", claimId);
+        ratesByDepartment.forEach((departmentCode, rate) -> owner.update(
+                "INSERT INTO expense_claim_allocation (claim_allocation_id, claim_id, department_code, allocation_rate, "
+                        + "created_by, updated_by) VALUES (seq_expense_claim_allocation.NEXTVAL, ?, ?, ?, ?, ?)",
+                claimId, departmentCode, rate, createdBy, createdBy));
+    }
+
     public long anotherMember(String departmentCode) {
         long memberId = next("seq_member");
         insertMember(memberId, departmentCode, "사원");
@@ -105,6 +124,8 @@ public class ApprovalFixture {
      */
     public void deleteCreatedData() {
         String claims = "SELECT claim_id FROM expense_claim WHERE created_by = ?";
+        owner.update("DELETE FROM allocation_result WHERE journal_entry_id IN "
+                + "(SELECT journal_entry_id FROM journal_entry WHERE source_claim_id IN (" + claims + "))", createdBy);
         owner.update("DELETE FROM journal_line WHERE journal_entry_id IN "
                 + "(SELECT journal_entry_id FROM journal_entry WHERE source_claim_id IN (" + claims + "))", createdBy);
         // 반대 분개가 원 전표를 FK로 참조하므로 먼저
