@@ -1,0 +1,30 @@
+spring:
+  application:
+    name: card-settlement
+  datasource:
+    # 앱은 CCS_APP으로 접속. 수정 불가 테이블은 SELECT·INSERT 권한만 있음
+    url: ${DB_URL:jdbc:oracle:thin:@//localhost:1521/FREEPDB1}
+    username: ${DB_APP_USER:CCS_APP}
+    password: ${DB_APP_PASSWORD}
+    hikari:
+      connection-init-sql: ALTER SESSION SET CURRENT_SCHEMA = CCS_OWNER
+  flyway:
+    # 스키마 변경은 객체 소유 계정 CCS_OWNER로만
+    url: ${DB_URL:jdbc:oracle:thin:@//localhost:1521/FREEPDB1}
+    user: ${DB_OWNER_USER:CCS_OWNER}
+    password: ${DB_OWNER_PASSWORD}
+
+mybatis:
+  mapper-locations: classpath:mapper/**/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+    jdbc-type-for-null: 'NULL'
+
+external:
+  card-base-url: ${MOCK_CARD_URL:http://localhost:8081}
+  bank-base-url: ${MOCK_BANK_URL:http://localhost:8082}
+  erp-base-url: ${MOCK_ERP_URL:http://localhost:8083}
+
+logging:
+  pattern:
+    level: "%5p [%X{traceId:-}]"

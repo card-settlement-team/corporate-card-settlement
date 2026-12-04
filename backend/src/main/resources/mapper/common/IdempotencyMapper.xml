@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cardsettlement.common.idempotency.IdempotencyMapper">
+
+    <insert id="insertInProgress">
+        <selectKey keyProperty="idempotencyRecordId" resultType="long" order="BEFORE">
+            SELECT seq_idempotency_record.NEXTVAL FROM DUAL
+        </selectKey>
+        /* IdempotencyMapper.insertInProgress */
+        INSERT INTO idempotency_record (
+               idempotency_record_id, member_id, idempotency_key, request_method, request_path,
+               request_hash, process_status, processing_started_at, created_by, updated_by)
+        VALUES (
+               #{idempotencyRecordId}, #{memberId}, #{idempotencyKey}, #{requestMethod}, #{requestPath},
+               #{requestHash}, 'IN_PROGRESS', #{processingStartedAt}, #{createdBy}, #{createdBy})
+    </insert>
+
+    <select id="selectByKey" resultType="com.cardsettlement.common.idempotency.IdempotencyRecord">
+        /* IdempotencyMapper.selectByKey */
+        SELECT idempotency_record_id, member_id, idempotency_key, request_method, request_path,
+               request_hash, process_status, response_status, response_body,
+               processing_started_at, completed_at, created_by
+          FROM idempotency_record
+         WHERE member_id = #{memberId}
+           AND idempotency_key = #{idempotencyKey}
+    </select>
+
+    <!-- 시작 시각이 읽은 값 그대로일 때만 바꿈. 동시에 넘겨받으려는 요청 중 하나만 1건 -->
+    <update id="updateTakeOver">
+        /* IdempotencyMapper.updateTakeOver */
+        UPDATE idempotency_record
+           SET processing_started_at = #{startedAt},
+               updated_at = SYSTIMESTAMP,
+               updated_by = #{loginId}
+         WHERE idempotency_record_id = #{recordId}
+           AND process_status = 'IN_PROGRESS'
+           AND processing_started_at = #{previousStartedAt}
+    </update>
+
+    <!-- 다른 요청이 넘겨받았으면 시작 시각이 달라 0건 → 호출한 쪽이 업무 쓰기까지 롤백 -->
+    <update id="updateCompleted">
+        /* IdempotencyMapper.updateCompleted */
+        UPDATE idempotency_record
+           SET process_status = 'COMPLETED',
+               response_status = #{responseStatus},
+               response_body = #{responseBody,jdbcType=CLOB},
+               completed_at = #{completedAt},
+               updated_at = SYSTIMESTAMP,
+               updated_by = #{loginId}
+         WHERE idempotency_record_id = #{recordId}
+           AND process_status = 'IN_PROGRESS'
+           AND processing_started_at = #{startedAt}
+    </update>
+
+    <delete id="deleteInProgress">
+        /* IdempotencyMapper.deleteInProgress */
+        DELETE FROM idempotency_record
+         WHERE idempotency_record_id = #{recordId}
+           AND process_status = 'IN_PROGRESS'
+           AND processing_started_at = #{startedAt}
+    </delete>
+</mapper>
