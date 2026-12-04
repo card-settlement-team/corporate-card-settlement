@@ -15,6 +15,8 @@ public enum ErrorCode {
     CLAIM_HAS_CANCELED_TRANSACTION(HttpStatus.CONFLICT, "취소된 카드 내역이 담겨 있습니다. 반려 후 수정해 주세요."),
     CLAIM_SPANS_MONTHS(HttpStatus.CONFLICT, "서로 다른 달의 카드 내역이 담겨 있습니다. 반려 후 달별로 나눠 주세요."),
     CLOSING_IN_PROGRESS(HttpStatus.CONFLICT, "해당 월이 마감 중입니다. 마감이 끝난 뒤 다시 시도해 주세요."),
+    CLOSING_ALREADY_CONFIRMED(HttpStatus.CONFLICT, "이미 확정된 월입니다."),
+    INVALID_CLOSING_MONTH(HttpStatus.BAD_REQUEST, "아직 끝나지 않은 월은 마감할 수 없습니다."),
     IDEMPOTENCY_KEY_REUSED(HttpStatus.CONFLICT, "이미 다른 내용으로 처리된 요청입니다. 화면을 새로 열어 다시 시도해 주세요."),
     REQUEST_IN_PROGRESS(HttpStatus.CONFLICT, "같은 요청을 처리하고 있습니다. 잠시 후 다시 확인해 주세요."),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "처리 중 오류가 발생했습니다. 오류 번호(traceId)를 관리자에게 알려 주세요."),
