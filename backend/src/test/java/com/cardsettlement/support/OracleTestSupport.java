@@ -51,6 +51,8 @@ public abstract class OracleTestSupport {
         registry.add("spring.flyway.url", ORACLE::getJdbcUrl);
         registry.add("spring.flyway.user", () -> OWNER_USER);
         registry.add("spring.flyway.password", () -> OWNER_PASSWORD);
+        // 5분 주기 수신이 테스트 중에 끼어들면 card_transaction 건수가 흔들림
+        registry.add("card.collect.schedule-enabled", () -> "false");
     }
 
     protected static JdbcTemplate ownerJdbc() {
