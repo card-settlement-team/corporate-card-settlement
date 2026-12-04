@@ -69,9 +69,25 @@ class ClaimApprovalServiceTest extends OracleTestSupport {
         OWNER_JDBC.update("DELETE FROM closing_run WHERE created_by = 'TEST-P3'");
     }
 
+    // 컨테이너를 다른 테스트 클래스와 같이 씀. 남겨 두면 카드 내역 테스트의 card_transaction 삭제가 FK에 걸림. 자식부터 지움
     @AfterAll
-    static void closeOwnerConnection() {
-        OWNER_DATA_SOURCE.destroy();
+    static void deleteFixtureData() {
+        String claims = "SELECT claim_id FROM expense_claim WHERE created_by = 'TEST-P3'";
+        try {
+            OWNER_JDBC.update("DELETE FROM journal_line WHERE journal_entry_id IN "
+                    + "(SELECT journal_entry_id FROM journal_entry WHERE source_claim_id IN (" + claims + "))");
+            OWNER_JDBC.update("DELETE FROM journal_entry WHERE source_claim_id IN (" + claims + ")");
+            OWNER_JDBC.update("DELETE FROM approval_history WHERE claim_id IN (" + claims + ")");
+            OWNER_JDBC.update("DELETE FROM expense_claim_item WHERE claim_id IN (" + claims + ")");
+            OWNER_JDBC.update("DELETE FROM expense_claim_allocation WHERE claim_id IN (" + claims + ")");
+            OWNER_JDBC.update("DELETE FROM expense_claim WHERE created_by = 'TEST-P3'");
+            OWNER_JDBC.update("DELETE FROM card_transaction WHERE created_by = 'TEST-P3'");
+            OWNER_JDBC.update("DELETE FROM corporate_card WHERE created_by = 'TEST-P3'");
+            OWNER_JDBC.update("DELETE FROM member WHERE created_by = 'TEST-P3'");
+            OWNER_JDBC.update("DELETE FROM department WHERE created_by = 'TEST-P3'");
+        } finally {
+            OWNER_DATA_SOURCE.destroy();
+        }
     }
 
     @Test

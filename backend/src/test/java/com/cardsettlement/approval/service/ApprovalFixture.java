@@ -34,28 +34,28 @@ class ApprovalFixture {
         long approverId = next("seq_member");
         String departmentCode = "P" + writerId;
         owner.update("INSERT INTO department (department_code, department_name, created_by, updated_by) "
-                + "VALUES (?, '결재테스트부서', 'TEST', 'TEST')", departmentCode);
+                + "VALUES (?, '결재테스트부서', 'TEST-P3', 'TEST-P3')", departmentCode);
         insertMember(writerId, departmentCode, "사원");
         insertMember(approverId, departmentCode, "팀장");
 
         long cardId = next("seq_corporate_card");
         owner.update("INSERT INTO corporate_card (card_id, card_company_code, card_ref_no, card_no_last4, "
-                + "holder_member_id, department_code, created_by, updated_by) VALUES (?, ?, ?, '1234', ?, ?, 'TEST', 'TEST')",
+                + "holder_member_id, department_code, created_by, updated_by) VALUES (?, ?, ?, '1234', ?, ?, 'TEST-P3', 'TEST-P3')",
                 cardId, CARD_COMPANY, "REF" + cardId, writerId, departmentCode);
 
         long claimId = next("seq_expense_claim");
         owner.update("INSERT INTO expense_claim (claim_id, writer_member_id, approver_member_id, claim_status, "
-                + "idempotency_key, submitted_at, created_by, updated_by) VALUES (?, ?, ?, 'SUBMITTED', ?, SYSTIMESTAMP, 'TEST', 'TEST')",
+                + "idempotency_key, submitted_at, created_by, updated_by) VALUES (?, ?, ?, 'SUBMITTED', ?, SYSTIMESTAMP, 'TEST-P3', 'TEST-P3')",
                 claimId, writerId, approverId, UUID.randomUUID().toString());
         owner.update("INSERT INTO expense_claim_allocation (claim_allocation_id, claim_id, department_code, "
-                + "allocation_rate, created_by, updated_by) VALUES (seq_expense_claim_allocation.NEXTVAL, ?, ?, 100, 'TEST', 'TEST')",
+                + "allocation_rate, created_by, updated_by) VALUES (seq_expense_claim_allocation.NEXTVAL, ?, ?, 100, 'TEST-P3', 'TEST-P3')",
                 claimId, departmentCode);
 
         List<Long> transactionIds = new ArrayList<>();
         for (CardTx tx : txs) {
             long transactionId = insertCardTransaction(cardId, "P3-" + next("seq_card_transaction"), "APPROVAL", tx);
             owner.update("INSERT INTO expense_claim_item (claim_item_id, claim_id, card_transaction_id, account_code, "
-                    + "purpose, created_by, updated_by) VALUES (seq_expense_claim_item.NEXTVAL, ?, ?, '811', '팀 회식', 'TEST', 'TEST')",
+                    + "purpose, created_by, updated_by) VALUES (seq_expense_claim_item.NEXTVAL, ?, ?, '811', '팀 회식', 'TEST-P3', 'TEST-P3')",
                     claimId, transactionId);
             transactionIds.add(transactionId);
         }
@@ -79,7 +79,7 @@ class ApprovalFixture {
         long transactionId = next("seq_card_transaction");
         owner.update("INSERT INTO card_transaction (card_transaction_id, card_company_code, approval_no, transaction_type, "
                 + "card_id, transacted_at, total_amount, supply_amount, vat_amount, merchant_name, registered_at, "
-                + "received_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '테스트식당', ?, ?, 'TEST')",
+                + "received_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '테스트식당', ?, ?, 'TEST-P3')",
                 transactionId, CARD_COMPANY, approvalNo, type, cardId, Timestamp.valueOf(tx.transactedAt()),
                 tx.total(), tx.supply(), tx.vat(), Timestamp.valueOf(tx.transactedAt()), Timestamp.valueOf(tx.transactedAt()));
         return transactionId;
@@ -87,7 +87,7 @@ class ApprovalFixture {
 
     private void insertMember(long memberId, String departmentCode, String position) {
         owner.update("INSERT INTO member (member_id, login_id, password_hash, member_name, department_code, position_name, "
-                + "created_by, updated_by) VALUES (?, ?, 'x', ?, ?, ?, 'TEST', 'TEST')",
+                + "created_by, updated_by) VALUES (?, ?, 'x', ?, ?, ?, 'TEST-P3', 'TEST-P3')",
                 memberId, "login" + memberId, "사용자" + memberId, departmentCode, position);
     }
 
