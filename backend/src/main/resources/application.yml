@@ -13,6 +13,13 @@ spring:
     url: ${DB_URL:jdbc:oracle:thin:@//localhost:1521/FREEPDB1}
     user: ${DB_OWNER_USER:CCS_OWNER}
     password: ${DB_OWNER_PASSWORD}
+  batch:
+    job:
+      # 마감은 재무가 API로 시작. 서버 기동 때 배치가 자동으로 돌지 않게 함
+      enabled: false
+    jdbc:
+      # 메타 테이블은 Flyway V4로 CCS_OWNER가 만듦
+      initialize-schema: never
 
 mybatis:
   mapper-locations: classpath:mapper/**/*.xml
@@ -28,3 +35,7 @@ external:
 logging:
   pattern:
     level: "%5p [%X{traceId:-}]"
+
+closing:
+  # 기획서 5.3 '500건씩'. 청크 하나가 한 트랜잭션이고 커밋마다 처리 위치를 남김
+  chunk-size: 500
