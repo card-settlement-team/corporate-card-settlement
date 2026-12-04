@@ -22,4 +22,10 @@ public record JournalLine(
     public boolean isDebit() {
         return DEBIT.equals(debitCreditType);
     }
+
+    // 금액은 양수 그대로 두고 차대만 바꿈(journal_line CHECK amount > 0). 카드 거래 ID는 취소 내역으로
+    public JournalLine reversed(long reversalEntryId, int lineNo, long cancelTransactionId, String createdBy) {
+        return new JournalLine(reversalEntryId, lineNo, accountCode, isDebit() ? CREDIT : DEBIT, amount,
+                departmentCode, cardCompanyCode, cancelTransactionId, createdBy);
+    }
 }

@@ -2,6 +2,34 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.cardsettlement.ledger.mapper.JournalEntryMapper">
 
+    <resultMap id="pendingCancel" type="com.cardsettlement.ledger.domain.PendingCancel">
+        <constructor>
+            <arg column="cancel_transaction_id" javaType="_long"/>
+            <arg column="approval_no" javaType="string"/>
+            <arg column="canceled_at" javaType="java.time.LocalDateTime"/>
+            <arg column="cancel_amount" javaType="java.math.BigDecimal"/>
+            <arg column="approval_transaction_id" javaType="_long"/>
+            <arg column="approval_amount" javaType="java.math.BigDecimal"/>
+            <arg column="original_entry_id" javaType="_long"/>
+            <arg column="original_entry_no" javaType="string"/>
+            <arg column="source_claim_id" javaType="_long"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="journalLine" type="com.cardsettlement.ledger.domain.JournalLine">
+        <constructor>
+            <arg column="journal_entry_id" javaType="_long"/>
+            <arg column="line_no" javaType="_int"/>
+            <arg column="account_code" javaType="string"/>
+            <arg column="debit_credit_type" javaType="string"/>
+            <arg column="amount" javaType="java.math.BigDecimal"/>
+            <arg column="department_code" javaType="string"/>
+            <arg column="card_company_code" javaType="string"/>
+            <arg column="card_transaction_id" javaType="_long"/>
+            <arg column="created_by" javaType="string"/>
+        </constructor>
+    </resultMap>
+
     <!-- ROW EXCLUSIVE끼리는 충돌 없음(승인끼리 안 막힘). 마감 시작의 SHARE와만 충돌 -->
     <update id="lockForEntryCreation">
         /* JournalEntryMapper.lockForEntryCreation */
@@ -22,15 +50,15 @@
         SELECT seq_journal_entry.NEXTVAL FROM DUAL
     </select>
 
-    <!-- 결의당 정상 전표 1장은 ux_journal_entry_claim_normal이 한 번 더 막음 -->
+    <!-- 결의당 정상 전표 1장은 ux_journal_entry_claim_normal, 취소당 반대 분개 1장은 uk_journal_entry_2가 한 번 더 막음 -->
     <insert id="insertEntry">
         /* JournalEntryMapper.insertEntry */
         INSERT INTO journal_entry (
                journal_entry_id, entry_no, entry_type, entry_date, accounting_month,
-               source_claim_id, description, created_by)
+               source_claim_id, original_entry_id, reversal_card_transaction_id, description, created_by)
         VALUES (
-               #{journalEntryId}, #{entryNo}, 'NORMAL', #{entryDate}, #{accountingMonth},
-               #{sourceClaimId}, #{description}, #{createdBy})
+               #{journalEntryId}, #{entryNo}, #{entryType}, #{entryDate}, #{accountingMonth},
+               #{sourceClaimId}, #{originalEntryId}, #{reversalCardTransactionId}, #{description}, #{createdBy})
     </insert>
 
     <insert id="insertLine">
@@ -42,4 +70,43 @@
                seq_journal_line.NEXTVAL, #{journalEntryId}, #{lineNo}, #{accountCode}, #{debitCreditType}, #{amount},
                #{departmentCode}, #{cardCompanyCode}, #{cardTransactionId}, #{createdBy})
     </insert>
+
+    <!-- 취소는 원 승인과 같은 (카드사, 승인번호)로 옴. 원 승인 줄이 정상 전표에 없으면(결의 전·결재 대기) 대상 아님 -->
+    <select id="selectPendingCancels" resultMap="pendingCancel">
+        /* JournalEntryMapper.selectPendingCancels */
+        SELECT cx.card_transaction_id AS cancel_transaction_id,
+               cx.approval_no,
+               cx.transacted_at       AS canceled_at,
+               cx.total_amount        AS cancel_amount,
+               ct.card_transaction_id AS approval_transaction_id,
+               ct.total_amount        AS approval_amount,
+               je.journal_entry_id    AS original_entry_id,
+               je.entry_no            AS original_entry_no,
+               je.source_claim_id
+          FROM card_transaction cx
+          JOIN card_transaction ct
+            ON ct.card_company_code = cx.card_company_code
+           AND ct.approval_no = cx.approval_no
+           AND ct.transaction_type = 'APPROVAL'
+          JOIN journal_entry je
+            ON je.entry_type = 'NORMAL'
+           AND je.journal_entry_id IN (SELECT jl.journal_entry_id
+                                         FROM journal_line jl
+                                        WHERE jl.card_transaction_id = ct.card_transaction_id)
+         WHERE cx.transaction_type = 'CANCEL'
+           AND NOT EXISTS (SELECT 1
+                             FROM journal_entry r
+                            WHERE r.reversal_card_transaction_id = cx.card_transaction_id)
+         ORDER BY cx.card_transaction_id
+    </select>
+
+    <select id="selectLinesOfTransaction" resultMap="journalLine">
+        /* JournalEntryMapper.selectLinesOfTransaction */
+        SELECT journal_entry_id, line_no, account_code, debit_credit_type, amount,
+               department_code, card_company_code, card_transaction_id, created_by
+          FROM journal_line
+         WHERE journal_entry_id = #{journalEntryId}
+           AND card_transaction_id = #{cardTransactionId}
+         ORDER BY line_no
+    </select>
 </mapper>

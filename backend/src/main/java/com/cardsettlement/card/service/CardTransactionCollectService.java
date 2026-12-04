@@ -26,10 +26,11 @@ import com.cardsettlement.card.mapper.CardTransactionMapper;
 import com.cardsettlement.common.config.ClockConfig;
 import com.cardsettlement.common.external.ExternalCallClient;
 import com.cardsettlement.common.external.ExternalSystem;
+import com.cardsettlement.ledger.service.JournalReversalService;
 
 /**
- * 모의 카드사에서 승인·취소 내역을 받아 저장. 5분 주기 수신과 관리자 즉시 수신이 같이 씀.
- * 같은 내역은 (카드사, 승인번호, 구분) UNIQUE로 1건만 남김.
+ * 모의 카드사에서 승인·취소 내역을 받아 저장하고, 원 전표가 있는 취소는 반대 분개를 만듦.
+ * 5분 주기 수신과 관리자 즉시 수신이 같이 씀. 같은 내역은 (카드사, 승인번호, 구분) UNIQUE로 1건만 남김.
  */
 @Service
 public class CardTransactionCollectService {
@@ -50,13 +51,16 @@ public class CardTransactionCollectService {
     private final CardTransactionMapper cardTransactionMapper;
     private final Clock clock;
     private final TransactionTemplate transactionTemplate;
+    private final JournalReversalService journalReversalService;
 
     public CardTransactionCollectService(ExternalCallClient externalCallClient, CardTransactionMapper cardTransactionMapper,
-                                         Clock clock, PlatformTransactionManager transactionManager) {
+                                         Clock clock, PlatformTransactionManager transactionManager,
+                                         JournalReversalService journalReversalService) {
         this.externalCallClient = externalCallClient;
         this.cardTransactionMapper = cardTransactionMapper;
         this.clock = clock;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.journalReversalService = journalReversalService;
     }
 
     /**
@@ -76,6 +80,8 @@ public class CardTransactionCollectService {
             CollectResult before = result;
             result = transactionTemplate.execute(status -> saveAll(items, requestedBy, before));
         }
+        // 저장이 커밋된 뒤에 찾아야 이번에 받은 취소도 대상이 됨. 마감 중이라 미룬 취소도 여기서 다시 찾음
+        journalReversalService.reversePendingCancels(requestedBy);
         return result;
     }
 

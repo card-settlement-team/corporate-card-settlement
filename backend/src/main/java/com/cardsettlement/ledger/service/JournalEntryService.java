@@ -19,10 +19,11 @@ import com.cardsettlement.common.error.BusinessException;
 import com.cardsettlement.common.error.ErrorCode;
 import com.cardsettlement.ledger.domain.JournalEntry;
 import com.cardsettlement.ledger.domain.JournalLine;
+import com.cardsettlement.ledger.domain.PendingCancel;
 import com.cardsettlement.ledger.mapper.JournalEntryMapper;
 
 /**
- * 승인된 결의의 전표와 분개 줄 생성. 결의 승인 트랜잭션 안에서만 호출됨.
+ * 승인된 결의의 전표와 카드 취소의 반대 분개 생성. 호출한 쪽 트랜잭션 안에서만 실행됨.
  */
 @Service
 public class JournalEntryService {
@@ -53,15 +54,46 @@ public class JournalEntryService {
 
         long journalEntryId = journalEntryMapper.nextJournalEntryId();
         LocalDate entryDate = LocalDate.now(clock);
-        String entryNo = "JE" + entryDate.format(DateTimeFormatter.BASIC_ISO_DATE) + String.format("%06d", journalEntryId);
         List<JournalLine> lines = buildLines(journalEntryId, items, loginId);
         verifyBalanced(lines);
 
-        JournalEntry entry = new JournalEntry(journalEntryId, entryNo, entryDate, accountingMonth, claimId,
-                "지출결의 " + claimId, loginId);
+        JournalEntry entry = JournalEntry.normal(journalEntryId, entryNo(journalEntryId, entryDate), entryDate,
+                accountingMonth, claimId, "지출결의 " + claimId, loginId);
         journalEntryMapper.insertEntry(entry);
         lines.forEach(journalEntryMapper::insertLine);
         return entry;
+    }
+
+    /**
+     * 원 전표에서 취소된 카드 거래의 줄만 차대를 뒤집어 반대 분개 생성. 원 전표는 그대로 둠.
+     * 귀속월은 취소 거래일의 월. 확정된 달이면 다음 열린 달, 마감 중이면 409(호출한 쪽이 다음 주기로 미룸).
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public JournalEntry createReversal(PendingCancel cancel, String createdBy) {
+        // 승인 전표와 같은 순서 규칙. 귀속월 확인 뒤 마감이 끼어들면 이 반대 분개가 마감에서 빠짐
+        journalEntryMapper.lockForEntryCreation();
+        String accountingMonth = openMonthFrom(YearMonth.from(cancel.canceledAt()));
+
+        long journalEntryId = journalEntryMapper.nextJournalEntryId();
+        LocalDate entryDate = LocalDate.now(clock);
+        List<JournalLine> lines = new ArrayList<>();
+        for (JournalLine line : journalEntryMapper.selectLinesOfTransaction(cancel.originalEntryId(),
+                cancel.approvalTransactionId())) {
+            lines.add(line.reversed(journalEntryId, lines.size() + 1, cancel.cancelTransactionId(), createdBy));
+        }
+        verifyBalanced(lines);
+
+        JournalEntry entry = JournalEntry.reversal(journalEntryId, entryNo(journalEntryId, entryDate), entryDate,
+                accountingMonth, cancel.sourceClaimId(), cancel.originalEntryId(), cancel.cancelTransactionId(),
+                "카드 취소 " + cancel.approvalNo() + " (원 전표 " + cancel.originalEntryNo() + ")", createdBy);
+        // 같은 취소의 반대 분개가 이미 있으면 uk_journal_entry_2 위반 → 호출한 쪽이 건너뜀
+        journalEntryMapper.insertEntry(entry);
+        lines.forEach(journalEntryMapper::insertLine);
+        return entry;
+    }
+
+    private static String entryNo(long journalEntryId, LocalDate entryDate) {
+        return "JE" + entryDate.format(DateTimeFormatter.BASIC_ISO_DATE) + String.format("%06d", journalEntryId);
     }
 
     /**
