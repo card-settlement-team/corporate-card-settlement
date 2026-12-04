@@ -1,0 +1,38 @@
+services:
+  postgres-db:
+    image: postgres:16-alpine
+    container_name: card-settlement-mock-postgres
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_SUPERUSER:?POSTGRES_SUPERUSER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?POSTGRES_SUPERUSER_PASSWORD is required}
+      POSTGRES_DB: postgres
+      MOCK_CARD_DB: ${MOCK_CARD_DB:-mock_card}
+      MOCK_CARD_DB_USER: ${MOCK_CARD_DB_USER:-mock_card}
+      MOCK_CARD_DB_PASSWORD: ${MOCK_CARD_DB_PASSWORD:?MOCK_CARD_DB_PASSWORD is required}
+      MOCK_BANK_DB: ${MOCK_BANK_DB:-mock_bank}
+      MOCK_BANK_DB_USER: ${MOCK_BANK_DB_USER:-mock_bank}
+      MOCK_BANK_DB_PASSWORD: ${MOCK_BANK_DB_PASSWORD:?MOCK_BANK_DB_PASSWORD is required}
+      MOCK_ERP_DB: ${MOCK_ERP_DB:-mock_erp}
+      MOCK_ERP_DB_USER: ${MOCK_ERP_DB_USER:-mock_erp}
+      MOCK_ERP_DB_PASSWORD: ${MOCK_ERP_DB_PASSWORD:?MOCK_ERP_DB_PASSWORD is required}
+    volumes:
+      - mock_postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U \"$${POSTGRES_USER}\" -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    networks:
+      - card-settlement-net
+
+volumes:
+  mock_postgres_data:
+
+networks:
+  card-settlement-net:
+    driver: bridge

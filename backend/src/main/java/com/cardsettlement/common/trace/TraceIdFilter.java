@@ -28,7 +28,7 @@ public class TraceIdFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         // 화면이 보낸 값은 쓰지 않음. 서버가 만든 값이라야 로그 검색 키로 믿을 수 있음
-        String traceId = UUID.randomUUID().toString().replace("-", "");
+        String traceId = newTraceId();
         MDC.put(MDC_KEY, traceId);
         response.setHeader(HEADER, traceId);
         try {
@@ -36,6 +36,10 @@ public class TraceIdFilter extends OncePerRequestFilter {
         } finally {
             MDC.remove(MDC_KEY);
         }
+    }
+
+    public static String newTraceId() {
+        return UUID.randomUUID().toString().replace("-", "");
     }
 
     public static String currentTraceId() {

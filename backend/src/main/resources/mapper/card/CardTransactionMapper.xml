@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cardsettlement.card.mapper.CardTransactionMapper">
+
+    <select id="selectMaxRegisteredAt" resultType="java.time.LocalDateTime">
+        /* CardTransactionMapper.selectMaxRegisteredAt */
+        SELECT MAX(registered_at)
+          FROM card_transaction
+    </select>
+
+    <select id="selectCardId" resultType="long">
+        /* CardTransactionMapper.selectCardId */
+        SELECT card_id
+          FROM corporate_card
+         WHERE card_company_code = #{cardCompanyCode}
+           AND card_ref_no = #{cardRefNo}
+    </select>
+
+    <!-- 같은 (카드사, 승인번호, 구분)이 이미 있으면 uk_card_transaction 위반 → 호출한 쪽이 중복으로 건너뜀 -->
+    <insert id="insert">
+        /* CardTransactionMapper.insert */
+        INSERT INTO card_transaction (
+               card_transaction_id, card_company_code, approval_no, transaction_type, card_id,
+               transacted_at, total_amount, supply_amount, vat_amount,
+               merchant_name, merchant_business_no, registered_at, received_at, created_by)
+        VALUES (
+               seq_card_transaction.NEXTVAL, #{cardCompanyCode}, #{approvalNo}, #{transactionType}, #{cardId},
+               #{transactedAt}, #{totalAmount}, #{supplyAmount}, #{vatAmount},
+               #{merchantName}, #{merchantBusinessNo}, #{registeredAt}, #{receivedAt}, #{createdBy})
+    </insert>
+</mapper>
