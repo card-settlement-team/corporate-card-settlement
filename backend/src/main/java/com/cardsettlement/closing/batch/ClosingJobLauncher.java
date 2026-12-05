@@ -19,6 +19,7 @@ import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.stereotype.Component;
 
 import com.cardsettlement.closing.mapper.ClosingRunMapper;
+import com.cardsettlement.common.trace.TraceIdFilter;
 
 /**
  * 마감 실행을 배치로 띄움. 요청 스레드는 실행만 만들고 바로 돌아감(API 202).
@@ -52,6 +53,8 @@ public class ClosingJobLauncher {
     public JobExecution launch(long closingRunId) {
         JobParameters parameters = new JobParametersBuilder()
                 .addLong(MonthlyClosingJobConfig.CLOSING_RUN_ID, closingRunId)
+                // 식별 파라미터가 아니라 재시작해도 같은 JobInstance. 기동 시 재시작은 새 값
+                .addString(MonthlyClosingJobConfig.TRACE_ID, traceId(), false)
                 .toJobParameters();
         JobExecution execution;
         try {
@@ -79,6 +82,11 @@ public class ClosingJobLauncher {
         }
         log.info("마감 배치 재시작 closingRunId={} 이전 실행={}", closingRunId, lastJobExecutionId);
         return launch(closingRunId);
+    }
+
+    private static String traceId() {
+        String current = TraceIdFilter.currentTraceId();
+        return current != null ? current : TraceIdFilter.newTraceId();
     }
 
     private void markFailed(JobExecution execution) {
