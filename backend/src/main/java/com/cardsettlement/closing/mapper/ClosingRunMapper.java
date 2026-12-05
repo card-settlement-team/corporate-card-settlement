@@ -38,4 +38,9 @@ public interface ClosingRunMapper {
     int updateProgress(@Param("closingRunId") long closingRunId, @Param("lastProcessedEntryId") long lastProcessedEntryId,
                        @Param("processedCount") int processedCount, @Param("allocatedAmount") BigDecimal allocatedAmount,
                        @Param("updatedBy") String updatedBy);
+
+    int countUnallocatedEntries(@Param("closingMonth") String closingMonth);
+
+    int finishRun(@Param("closingRunId") long closingRunId, @Param("runStatus") String runStatus,
+                  @Param("finishedAt") LocalDateTime finishedAt, @Param("updatedBy") String updatedBy);
 }

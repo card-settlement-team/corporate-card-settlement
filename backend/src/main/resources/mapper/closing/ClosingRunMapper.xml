@@ -109,4 +109,28 @@
          WHERE closing_run_id = #{closingRunId}
            AND run_status = 'CLOSING'
     </update>
+
+    <!-- 확정 직전 검증. 귀속월 전표 중 배부 결과가 하나도 없는 전표 수 -->
+    <select id="countUnallocatedEntries" resultType="_int">
+        /* ClosingRunMapper.countUnallocatedEntries */
+        SELECT COUNT(*)
+          FROM journal_entry je
+         WHERE je.accounting_month = #{closingMonth}
+           AND NOT EXISTS (SELECT 1
+                             FROM allocation_result ar
+                            WHERE ar.closing_month = je.accounting_month
+                              AND ar.journal_entry_id = je.journal_entry_id)
+    </select>
+
+    <!-- CLOSING인 실행만 확정·불일치로 끝냄. 0건이면 이미 끝난 실행 -->
+    <update id="finishRun">
+        /* ClosingRunMapper.finishRun */
+        UPDATE closing_run
+           SET run_status = #{runStatus},
+               finished_at = #{finishedAt},
+               updated_at = SYSTIMESTAMP,
+               updated_by = #{updatedBy}
+         WHERE closing_run_id = #{closingRunId}
+           AND run_status = 'CLOSING'
+    </update>
 </mapper>

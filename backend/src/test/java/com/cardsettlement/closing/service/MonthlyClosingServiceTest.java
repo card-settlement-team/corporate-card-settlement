@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.batch.core.BatchStatus;
@@ -27,6 +28,8 @@ import org.springframework.batch.core.explore.JobExplorer;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.cardsettlement.approval.service.ClaimApprovalService;
@@ -41,11 +44,12 @@ import com.cardsettlement.ledger.service.JournalReversalService;
 import com.cardsettlement.support.ApprovalFixture;
 import com.cardsettlement.support.ApprovalFixture.CardTx;
 import com.cardsettlement.support.ApprovalFixture.SubmittedClaim;
+import com.cardsettlement.support.FakeCardBillServer;
 import com.cardsettlement.support.OracleTestSupport;
 
 /**
  * 마감 배치를 실제 Oracle에서 비동기로 돌리고 끝날 때까지 기다려 결과를 봄. 청크 크기 2(OracleTestSupport).
- * 테스트마다 다른 2024년 달을 써서 서로의 전표가 섞이지 않게 함.
+ * 테스트마다 다른 2024년 달을 써서 서로의 전표가 섞이지 않게 함. 배부 뒤 청구 대사는 모의 카드사(HTTP)를 부름.
  */
 class MonthlyClosingServiceTest extends OracleTestSupport {
 
@@ -54,6 +58,7 @@ class MonthlyClosingServiceTest extends OracleTestSupport {
     private static final JdbcTemplate OWNER_JDBC = new JdbcTemplate(OWNER_DATA_SOURCE);
 
     private static final String CREATED_BY = "TEST-P5";
+    private static final FakeCardBillServer CARD_COMPANY = FakeCardBillServer.start(ownerJdbc());
 
     private final ApprovalFixture fixture = new ApprovalFixture(OWNER_JDBC, CREATED_BY);
 
@@ -78,9 +83,21 @@ class MonthlyClosingServiceTest extends OracleTestSupport {
     @Autowired
     TransactionTemplate transactionTemplate;
 
+    @DynamicPropertySource
+    static void cardCompanyUrl(DynamicPropertyRegistry registry) {
+        registry.add("external.card-base-url", CARD_COMPANY::baseUrl);
+    }
+
+    @BeforeEach
+    void resetCardCompany() {
+        CARD_COMPANY.reset();
+    }
+
     @AfterAll
     static void deleteCreatedData() {
         try {
+            OWNER_JDBC.update("DELETE FROM recon_result WHERE recon_type = 'CARD_BILL' AND base_key LIKE '2024%'");
+            OWNER_JDBC.update("DELETE FROM card_bill WHERE billing_month LIKE '2024%'");
             OWNER_JDBC.update("DELETE FROM allocation_result WHERE closing_month LIKE '2024%'");
             OWNER_JDBC.update("DELETE FROM closing_run WHERE closing_month LIKE '2024%'");
             new ApprovalFixture(OWNER_JDBC, CREATED_BY).deleteCreatedData();
@@ -93,12 +110,14 @@ class MonthlyClosingServiceTest extends OracleTestSupport {
     @DisplayName("같은 달을 두 번 마감해도 배부 결과와 합계가 같다(두 번째는 이미 있는 배부를 건너뜀)")
     void sameResultWhenRunTwice() throws Exception {
         String month = "2024-01";
-        approvedEntries(LocalDateTime.of(2024, 1, 10, 12, 0));
+        List<SubmittedClaim> claims = approvedEntries(LocalDateTime.of(2024, 1, 10, 12, 0));
 
+        // 1회차는 카드사 청구액이 틀려 불일치, 카드사가 고친 뒤 2회차
+        CARD_COMPANY.wrongBill(fixture.approvalNo(claims.get(0).cardTransactionIds().get(0)), 1000);
         long run1 = startAndWait(month);
+        assertThat(runStatus(run1)).isEqualTo("MISMATCH");
         List<String> first = allocations("202401");
-        // 청구 대사가 불일치로 끝난 경우. 대사는 다음 단계라 상태만 바꿈
-        markMismatch(run1);
+        CARD_COMPANY.reset();
         long run2 = startAndWait(month);
 
         assertThat(allocations("202401")).isEqualTo(first).hasSize(6);
@@ -111,7 +130,7 @@ class MonthlyClosingServiceTest extends OracleTestSupport {
                 + "WHERE closing_month = '202401'", Long.class)).containsExactly(run1);
 
         ClosingStatusResponse status = closingService.status(month);
-        assertThat(status.status()).isEqualTo("CLOSING");
+        assertThat(status.status()).isEqualTo("CONFIRMED");
         assertThat(status.latestRun().runNo()).isEqualTo(2);
         assertThat(status.runs()).extracting(ClosingStatusResponse.PreviousRun::runNo,
                 ClosingStatusResponse.PreviousRun::status).containsExactly(tuple(1, "MISMATCH"));
@@ -121,11 +140,12 @@ class MonthlyClosingServiceTest extends OracleTestSupport {
     @DisplayName("[보호 장치 제거] 배부 결과 UNIQUE를 빼면 두 번째 마감이 같은 배부를 또 넣어 금액이 2배가 된다")
     void doubledWithoutUniqueKey() throws Exception {
         String month = "2024-02";
-        approvedEntries(LocalDateTime.of(2024, 2, 10, 12, 0));
+        List<SubmittedClaim> claims = approvedEntries(LocalDateTime.of(2024, 2, 10, 12, 0));
         OWNER_JDBC.execute("ALTER TABLE allocation_result DROP CONSTRAINT uk_allocation_result");
         try {
-            long run1 = startAndWait(month);
-            markMismatch(run1);
+            CARD_COMPANY.wrongBill(fixture.approvalNo(claims.get(0).cardTransactionIds().get(0)), 1000);
+            startAndWait(month);
+            CARD_COMPANY.reset();
             startAndWait(month);
 
             assertThat(allocatedSum("202402")).isEqualTo(18334L * 2);
@@ -220,6 +240,8 @@ class MonthlyClosingServiceTest extends OracleTestSupport {
         approve(fixture.submittedClaim(new CardTx(at, 1100, 1000, 100)));
         SubmittedClaim inFlight = fixture.submittedClaim(new CardTx(at, 2200, 2000, 200));
         SubmittedClaim afterStart = fixture.submittedClaim(new CardTx(at, 3300, 3000, 300));
+        // 청구 내역을 못 받게 해 배부 뒤에도 CLOSING으로 남김(마감 중 승인 409 확인용)
+        CARD_COMPANY.failBills(500);
 
         long runId = startWhileEntryInFlight(month, () -> approve(inFlight));
 
@@ -240,6 +262,7 @@ class MonthlyClosingServiceTest extends OracleTestSupport {
         long cancel1 = fixture.cancel(claim.cardTransactionIds().get(0), at.plusDays(1));
         PendingCancel pending = journalEntryMapper.selectPendingCancels().stream()
                 .filter(c -> c.cancelTransactionId() == cancel1).findFirst().orElseThrow();
+        CARD_COMPANY.failBills(500);
 
         long runId = startWhileEntryInFlight(month, () -> journalEntryService.createReversal(pending, "TEST"));
 
@@ -340,8 +363,7 @@ class MonthlyClosingServiceTest extends OracleTestSupport {
                 .containsEntry("ALLOCATED_TOTAL_AMOUNT", 6000L);
         assertThat(allocatedSum("202411")).isEqualTo(6000L);
         assertThat(allocationsOf(entryIdOf(bad))).isNotEmpty();
-        // 대사·확정은 다음 단계라 배부가 끝나도 CLOSING 유지
-        assertThat(runStatus(runId)).isEqualTo("CLOSING");
+        assertThat(runStatus(runId)).isEqualTo("CONFIRMED");
     }
 
     @Test
@@ -361,7 +383,7 @@ class MonthlyClosingServiceTest extends OracleTestSupport {
     }
 
     // 공급가 10001(70·30), 5000(100), 3333(33·33·34) → 비용 합계 18334
-    private void approvedEntries(LocalDateTime at) {
+    private List<SubmittedClaim> approvedEntries(LocalDateTime at) {
         String d1 = fixture.newDepartment();
         String d2 = fixture.newDepartment();
         String d3 = fixture.newDepartment();
@@ -373,6 +395,7 @@ class MonthlyClosingServiceTest extends OracleTestSupport {
         approve(a);
         approve(b);
         approve(c);
+        return List.of(a, b, c);
     }
 
     // 공급가 1000~5000 → 비용 합계 15000. 전표 ID는 승인 순서대로 커짐
@@ -464,12 +487,9 @@ class MonthlyClosingServiceTest extends OracleTestSupport {
     private StepExecution lastAllocationStep(long runId) {
         Long jobExecutionId = OWNER_JDBC.queryForObject(
                 "SELECT job_execution_id FROM closing_run WHERE closing_run_id = ?", Long.class, runId);
-        return jobExplorer.getJobExecution(jobExecutionId).getStepExecutions().iterator().next();
-    }
-
-    private void markMismatch(long runId) {
-        OWNER_JDBC.update("UPDATE closing_run SET run_status = 'MISMATCH', finished_at = SYSTIMESTAMP "
-                + "WHERE closing_run_id = ?", runId);
+        return jobExplorer.getJobExecution(jobExecutionId).getStepExecutions().stream()
+                .filter(step -> step.getStepName().equals("allocationStep"))
+                .findFirst().orElseThrow();
     }
 
     private void approve(SubmittedClaim claim) {

@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cardsettlement.recon.mapper.CardBillReconMapper">
+
+    <resultMap id="ourTotal" type="com.cardsettlement.recon.domain.CardTotal">
+        <constructor>
+            <arg column="card_company_code" javaType="string"/>
+            <arg column="amount" javaType="java.math.BigDecimal"/>
+            <arg column="cnt" javaType="_int"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="ourLine" type="com.cardsettlement.recon.domain.CardBillLine">
+        <constructor>
+            <arg column="card_company_code" javaType="string"/>
+            <arg column="approval_no" javaType="string"/>
+            <arg column="transaction_type" javaType="string"/>
+            <arg column="amount" javaType="java.math.BigDecimal"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="summaryCount" type="com.cardsettlement.closing.dto.ClosingStatusResponse$CardBillRecon">
+        <constructor>
+            <arg column="match_count" javaType="_int"/>
+            <arg column="mismatch_count" javaType="_int"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="resultRow" type="com.cardsettlement.recon.domain.ReconResultRow">
+        <constructor>
+            <arg column="recon_type" javaType="string"/>
+            <arg column="base_key" javaType="string"/>
+            <arg column="run_no" javaType="_int"/>
+            <arg column="recon_level" javaType="string"/>
+            <arg column="card_company_code" javaType="string"/>
+            <arg column="card_company_name" javaType="string"/>
+            <arg column="approval_no" javaType="string"/>
+            <arg column="transaction_type" javaType="string"/>
+            <arg column="transfer_no" javaType="string"/>
+            <arg column="expected_amount" javaType="java.math.BigDecimal"/>
+            <arg column="actual_amount" javaType="java.math.BigDecimal"/>
+            <arg column="difference_amount" javaType="java.math.BigDecimal"/>
+            <arg column="expected_count" javaType="java.lang.Integer"/>
+            <arg column="actual_count" javaType="java.lang.Integer"/>
+            <arg column="expected_status" javaType="string"/>
+            <arg column="actual_status" javaType="string"/>
+            <arg column="matched" javaType="_boolean"/>
+            <arg column="mismatch_reason" javaType="string"/>
+            <arg column="reconciled_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <!--
+        우리 쪽 청구 대사 금액: 귀속월 미지급금(253) 대변 − 차변. 반대 분개는 미지급금이 차변이라 빠짐.
+        건수: 정상 전표의 카드 거래 수 − 반대 분개의 취소 거래 수(카드사 청구 건수와 같은 뜻)
+    -->
+    <select id="selectOurTotals" resultMap="ourTotal">
+        /* CardBillReconMapper.selectOurTotals */
+        SELECT jl.card_company_code,
+               SUM(CASE WHEN jl.debit_credit_type = 'C' THEN jl.amount ELSE -jl.amount END) AS amount,
+               COUNT(DISTINCT CASE WHEN je.entry_type = 'NORMAL' THEN jl.card_transaction_id END)
+             - COUNT(DISTINCT CASE WHEN je.entry_type = 'REVERSAL' THEN jl.card_transaction_id END) AS cnt
+          FROM journal_entry je
+          JOIN journal_line jl ON jl.journal_entry_id = je.journal_entry_id
+         WHERE je.accounting_month = #{closingMonth}
+           AND jl.account_code = '253'
+         GROUP BY jl.card_company_code
+         ORDER BY jl.card_company_code
+    </select>
+
+    <!-- 건별 대사의 우리 쪽. 반대 분개 줄의 카드 거래는 취소 거래라 (승인번호, CANCEL)로 바로 맞춰짐 -->
+    <select id="selectOurLines" resultMap="ourLine">
+        /* CardBillReconMapper.selectOurLines */
+        SELECT jl.card_company_code,
+               ct.approval_no,
+               ct.transaction_type,
+               SUM(jl.amount) AS amount
+          FROM journal_entry je
+          JOIN journal_line jl ON jl.journal_entry_id = je.journal_entry_id
+          JOIN card_transaction ct ON ct.card_transaction_id = jl.card_transaction_id
+         WHERE je.accounting_month = #{closingMonth}
+           AND jl.account_code = '253'
+           AND jl.card_company_code = #{cardCompanyCode}
+         GROUP BY jl.card_company_code, ct.approval_no, ct.transaction_type
+    </select>
+
+    <!-- 수정 불가 테이블. uk_recon_result로 같은 회차·카드사·거래 행은 한 번만 -->
+    <insert id="insertResult">
+        /* CardBillReconMapper.insertResult */
+        INSERT INTO recon_result (
+               recon_result_id, recon_type, base_key, run_no, recon_level, closing_run_id, card_company_code,
+               approval_no, transaction_type, expected_amount, actual_amount, difference_amount,
+               expected_count, actual_count, match_yn, mismatch_reason, reconciled_at, created_by)
+        VALUES (
+               seq_recon_result.NEXTVAL, 'CARD_BILL', #{baseKey}, #{runNo}, #{item.level}, #{closingRunId},
+               #{item.cardCompanyCode}, #{item.approvalNo}, #{item.transactionType}, #{item.expectedAmount},
+               #{item.actualAmount}, #{item.differenceAmount}, #{item.expectedCount}, #{item.actualCount},
+               #{item.matchYn}, #{item.mismatchReason}, #{reconciledAt}, #{createdBy})
+    </insert>
+
+    <select id="selectSummaryCount" resultMap="summaryCount">
+        /* CardBillReconMapper.selectSummaryCount */
+        SELECT NVL(SUM(CASE WHEN match_yn = 'Y' THEN 1 ELSE 0 END), 0) AS match_count,
+               NVL(SUM(CASE WHEN match_yn = 'N' THEN 1 ELSE 0 END), 0) AS mismatch_count
+          FROM recon_result
+         WHERE closing_run_id = #{closingRunId}
+           AND recon_type = 'CARD_BILL'
+           AND recon_level = 'SUMMARY'
+    </select>
+
+    <select id="selectLatestRunNo" resultType="java.lang.Integer">
+        /* CardBillReconMapper.selectLatestRunNo */
+        SELECT MAX(run_no)
+          FROM recon_result
+         WHERE recon_type = 'CARD_BILL'
+           AND base_key = #{baseKey}
+    </select>
+
+    <select id="selectResults" resultMap="resultRow">
+        /* CardBillReconMapper.selectResults */
+        SELECT rr.recon_type, rr.base_key, rr.run_no, rr.recon_level, rr.card_company_code, cc.card_company_name,
+               rr.approval_no, rr.transaction_type, rr.transfer_no, rr.expected_amount, rr.actual_amount,
+               rr.difference_amount, rr.expected_count, rr.actual_count, rr.expected_status, rr.actual_status,
+               CASE WHEN rr.match_yn = 'Y' THEN 1 ELSE 0 END AS matched,
+               rr.mismatch_reason, rr.reconciled_at
+          FROM recon_result rr
+          LEFT JOIN card_company cc ON cc.card_company_code = rr.card_company_code
+         WHERE rr.recon_type = 'CARD_BILL'
+           AND rr.base_key = #{baseKey}
+           AND rr.run_no = #{runNo}
+         ORDER BY rr.card_company_code,
+                  CASE rr.recon_level WHEN 'SUMMARY' THEN 0 ELSE 1 END,
+                  rr.approval_no, rr.transaction_type
+    </select>
+</mapper>
