@@ -16,13 +16,15 @@ import org.springframework.transaction.support.TransactionTemplate;
 import com.cardsettlement.closing.batch.ClosingJobLauncher;
 import com.cardsettlement.closing.domain.ClosingRun;
 import com.cardsettlement.closing.dto.ClosingStatusResponse;
+import com.cardsettlement.closing.dto.ClosingStatusResponse.CardBillRecon;
 import com.cardsettlement.closing.mapper.ClosingRunMapper;
 import com.cardsettlement.common.error.BusinessException;
 import com.cardsettlement.common.error.ErrorCode;
 import com.cardsettlement.common.error.ErrorResponse;
+import com.cardsettlement.recon.mapper.CardBillReconMapper;
 
 /**
- * 월 마감 시작·상태 조회·중단된 마감 재시작. 배부는 배치(ClosingJobLauncher)가 나눠 처리함.
+ * 월 마감 시작·상태 조회·중단된 마감 재시작. 배부와 청구 대사·확정은 배치(ClosingJobLauncher)가 처리함.
  */
 @Service
 public class MonthlyClosingService {
@@ -30,13 +32,16 @@ public class MonthlyClosingService {
     private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("yyyyMM");
 
     private final ClosingRunMapper closingRunMapper;
+    private final CardBillReconMapper cardBillReconMapper;
     private final ClosingJobLauncher closingJobLauncher;
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
 
-    public MonthlyClosingService(ClosingRunMapper closingRunMapper, ClosingJobLauncher closingJobLauncher,
-                                 PlatformTransactionManager transactionManager, Clock clock) {
+    public MonthlyClosingService(ClosingRunMapper closingRunMapper, CardBillReconMapper cardBillReconMapper,
+                                 ClosingJobLauncher closingJobLauncher, PlatformTransactionManager transactionManager,
+                                 Clock clock) {
         this.closingRunMapper = closingRunMapper;
+        this.cardBillReconMapper = cardBillReconMapper;
         this.closingJobLauncher = closingJobLauncher;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.clock = clock;
@@ -101,10 +106,12 @@ public class MonthlyClosingService {
 
     private ClosingStatusResponse status(YearMonth closingMonth) {
         List<ClosingRun> runs = closingRunMapper.selectRuns(closingMonth.format(MONTH));
-        return ClosingStatusResponse.of(closingMonth, runs);
+        CardBillRecon recon = runs.isEmpty() || runs.get(0).isClosing()
+                ? null : cardBillReconMapper.selectSummaryCount(runs.get(0).closingRunId());
+        return ClosingStatusResponse.of(closingMonth, runs, recon);
     }
 
-    private static YearMonth parseMonth(String month) {
+    public static YearMonth parseMonth(String month) {
         try {
             return YearMonth.parse(month);
         } catch (DateTimeParseException e) {

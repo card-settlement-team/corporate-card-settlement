@@ -10,7 +10,7 @@ import com.cardsettlement.closing.domain.ClosingRun;
 import com.cardsettlement.common.config.ClockConfig;
 
 /**
- * 월 마감 상태. 실행이 없으면 OPEN. 청구 대사 요약은 대사가 붙기 전까지 null.
+ * 월 마감 상태. 실행이 없으면 OPEN. 청구 대사 요약은 최근 실행이 대사를 마치기 전(CLOSING)이면 null.
  */
 public record ClosingStatusResponse(
         String closingMonth,
@@ -30,9 +30,9 @@ public record ClosingStatusResponse(
     }
 
     /**
-     * runs는 최근 회차 순. 첫 행이 최근 실행이고 나머지가 이전 실행.
+     * runs는 최근 회차 순. 첫 행이 최근 실행이고 나머지가 이전 실행. cardBillRecon은 최근 실행의 대사 요약.
      */
-    public static ClosingStatusResponse of(YearMonth month, List<ClosingRun> runs) {
+    public static ClosingStatusResponse of(YearMonth month, List<ClosingRun> runs, CardBillRecon cardBillRecon) {
         if (runs.isEmpty()) {
             return new ClosingStatusResponse(month.toString(), ClosingRun.OPEN, null, null, List.of());
         }
@@ -44,7 +44,7 @@ public record ClosingStatusResponse(
                 .map(run -> new PreviousRun(run.runNo(), run.runStatus(), toOffset(run.startedAt()),
                         toOffset(run.finishedAt())))
                 .toList();
-        return new ClosingStatusResponse(month.toString(), latest.runStatus(), latestRun, null, previous);
+        return new ClosingStatusResponse(month.toString(), latest.runStatus(), latestRun, cardBillRecon, previous);
     }
 
     private static OffsetDateTime toOffset(LocalDateTime at) {
