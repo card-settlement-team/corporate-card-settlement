@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cardsettlement.recon.mapper.CardBillMapper">
+
+    <resultMap id="billTotal" type="com.cardsettlement.recon.domain.CardTotal">
+        <constructor>
+            <arg column="card_company_code" javaType="string"/>
+            <arg column="bill_total_amount" javaType="java.math.BigDecimal"/>
+            <arg column="bill_count" javaType="_int"/>
+        </constructor>
+    </resultMap>
+
+    <select id="selectByRun" resultMap="billTotal">
+        /* CardBillMapper.selectByRun */
+        SELECT card_company_code, bill_total_amount, bill_count
+          FROM card_bill
+         WHERE closing_run_id = #{closingRunId}
+         ORDER BY card_company_code
+    </select>
+
+    <select id="selectCardCompanyCodes" resultType="string">
+        /* CardBillMapper.selectCardCompanyCodes */
+        SELECT card_company_code
+          FROM card_company
+    </select>
+
+    <!-- (마감 실행, 카드사) UNIQUE. 같은 실행의 청구 내역은 한 번만 들어감 -->
+    <insert id="insert">
+        /* CardBillMapper.insert */
+        INSERT INTO card_bill (
+               card_bill_id, closing_run_id, card_company_code, billing_month, bill_total_amount, bill_count,
+               received_at, created_by)
+        VALUES (
+               seq_card_bill.NEXTVAL, #{closingRunId}, #{cardCompanyCode}, #{billingMonth}, #{billTotalAmount},
+               #{billCount}, #{receivedAt}, #{createdBy})
+    </insert>
+</mapper>
