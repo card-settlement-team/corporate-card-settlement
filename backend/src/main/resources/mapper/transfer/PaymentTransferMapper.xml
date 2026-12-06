@@ -1,0 +1,203 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cardsettlement.transfer.mapper.PaymentTransferMapper">
+
+    <resultMap id="paymentTransfer" type="com.cardsettlement.transfer.domain.PaymentTransfer">
+        <constructor>
+            <arg column="payment_transfer_id" javaType="_long"/>
+            <arg column="transfer_no" javaType="string"/>
+            <arg column="card_company_code" javaType="string"/>
+            <arg column="card_company_name" javaType="string"/>
+            <arg column="billing_month" javaType="string"/>
+            <arg column="card_bill_id" javaType="_long"/>
+            <arg column="closing_run_id" javaType="_long"/>
+            <arg column="transfer_amount" javaType="java.math.BigDecimal"/>
+            <arg column="withdraw_bank_code" javaType="string"/>
+            <arg column="withdraw_account_no" javaType="string"/>
+            <arg column="deposit_bank_code" javaType="string"/>
+            <arg column="deposit_account_no" javaType="string"/>
+            <arg column="deposit_holder_name" javaType="string"/>
+            <arg column="transfer_status" javaType="string"/>
+            <arg column="inquiry_count" javaType="_int"/>
+            <arg column="next_inquiry_at" javaType="java.time.LocalDateTime"/>
+            <arg column="last_inquiry_at" javaType="java.time.LocalDateTime"/>
+            <arg column="requested_at" javaType="java.time.LocalDateTime"/>
+            <arg column="completed_at" javaType="java.time.LocalDateTime"/>
+            <arg column="bank_transaction_no" javaType="string"/>
+            <arg column="bank_result_code" javaType="string"/>
+            <arg column="bank_result_message" javaType="string"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="transferTarget" type="com.cardsettlement.transfer.domain.TransferTarget">
+        <constructor>
+            <arg column="card_company_code" javaType="string"/>
+            <arg column="card_company_name" javaType="string"/>
+            <arg column="card_bill_id" javaType="_long"/>
+            <arg column="closing_run_id" javaType="_long"/>
+            <arg column="bill_total_amount" javaType="java.math.BigDecimal"/>
+            <arg column="settlement_bank_code" javaType="string"/>
+            <arg column="settlement_account_no" javaType="string"/>
+            <arg column="settlement_holder_name" javaType="string"/>
+            <arg column="transfer_no" javaType="string"/>
+            <arg column="transfer_status" javaType="string"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="transferHistory" type="com.cardsettlement.transfer.domain.TransferHistory">
+        <constructor>
+            <arg column="payment_transfer_id" javaType="_long"/>
+            <arg column="event_type" javaType="string"/>
+            <arg column="from_status" javaType="string"/>
+            <arg column="to_status" javaType="string"/>
+            <arg column="inquiry_seq" javaType="int"/>
+            <arg column="http_status" javaType="int"/>
+            <arg column="bank_result_code" javaType="string"/>
+            <arg column="detail_message" javaType="string"/>
+            <arg column="trace_id" javaType="string"/>
+            <arg column="occurred_at" javaType="java.time.LocalDateTime"/>
+            <arg column="created_by" javaType="string"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="transferColumns">
+        t.payment_transfer_id, t.transfer_no, t.card_company_code, c.card_company_name, t.billing_month,
+        t.card_bill_id, t.closing_run_id, t.transfer_amount, t.withdraw_bank_code, t.withdraw_account_no,
+        t.deposit_bank_code, t.deposit_account_no, t.deposit_holder_name, t.transfer_status, t.inquiry_count,
+        t.next_inquiry_at, t.last_inquiry_at, t.requested_at, t.completed_at, t.bank_transaction_no,
+        t.bank_result_code, t.bank_result_message
+    </sql>
+
+    <!-- 한 달에 CONFIRMED 실행은 ux_closing_run_active로 하나뿐 -->
+    <select id="selectConfirmedRunId" resultType="long">
+        /* PaymentTransferMapper.selectConfirmedRunId */
+        SELECT closing_run_id
+          FROM closing_run
+         WHERE closing_month = #{closingMonth}
+           AND run_status = 'CONFIRMED'
+    </select>
+
+    <!-- 이체 금액은 확정 실행에서 받은 청구 총액. 0원 이하(전액 취소, 환급)는 이체할 돈이 없어 뺌 -->
+    <select id="selectTargets" resultMap="transferTarget">
+        /* PaymentTransferMapper.selectTargets */
+        SELECT b.card_company_code, c.card_company_name, b.card_bill_id, b.closing_run_id, b.bill_total_amount,
+               c.settlement_bank_code, c.settlement_account_no, c.settlement_holder_name,
+               t.transfer_no, t.transfer_status
+          FROM card_bill b
+          JOIN card_company c
+            ON c.card_company_code = b.card_company_code
+          LEFT JOIN payment_transfer t
+            ON t.card_company_code = b.card_company_code
+           AND t.billing_month = #{billingMonth}
+         WHERE b.closing_run_id = #{closingRunId}
+           AND b.bill_total_amount > 0
+         ORDER BY b.card_company_code
+    </select>
+
+    <select id="nextPaymentTransferId" resultType="long">
+        /* PaymentTransferMapper.nextPaymentTransferId */
+        SELECT seq_payment_transfer.NEXTVAL FROM DUAL
+    </select>
+
+    <!-- (카드사, 청구월) UNIQUE. 같은 달 대금은 한 번만 이체 -->
+    <insert id="insertTransfer">
+        /* PaymentTransferMapper.insertTransfer */
+        INSERT INTO payment_transfer (
+               payment_transfer_id, transfer_no, card_company_code, billing_month, card_bill_id, closing_run_id,
+               transfer_amount, withdraw_bank_code, withdraw_account_no, deposit_bank_code, deposit_account_no,
+               deposit_holder_name, transfer_status, created_by, updated_by)
+        VALUES (
+               #{paymentTransferId}, #{transferNo}, #{target.cardCompanyCode}, #{billingMonth}, #{target.cardBillId},
+               #{target.closingRunId}, #{target.amount}, #{withdrawBankCode}, #{withdrawAccountNo},
+               #{target.depositBankCode}, #{target.depositAccountNo}, #{target.depositHolderName}, 'PENDING',
+               #{createdBy}, #{createdBy})
+    </insert>
+
+    <!-- 읽은 상태·재조회 횟수가 그대로일 때만 바꿈. 재조회 스케줄러와 [다시 조회]가 겹쳐도 한쪽만 1건 -->
+    <update id="updateState">
+        /* PaymentTransferMapper.updateState */
+        UPDATE payment_transfer
+           SET transfer_status = #{toStatus},
+               inquiry_count = #{inquiryCount},
+               next_inquiry_at = #{nextInquiryAt},
+               last_inquiry_at = #{lastInquiryAt},
+               requested_at = #{requestedAt},
+               completed_at = #{completedAt},
+               bank_transaction_no = #{bankTransactionNo},
+               bank_result_code = #{bankResultCode},
+               bank_result_message = #{bankResultMessage},
+               updated_at = SYSTIMESTAMP,
+               updated_by = #{updatedBy}
+         WHERE payment_transfer_id = #{paymentTransferId}
+           AND transfer_status = #{fromStatus}
+           AND inquiry_count = #{fromInquiryCount}
+    </update>
+
+    <insert id="insertHistory">
+        /* PaymentTransferMapper.insertHistory */
+        INSERT INTO payment_transfer_history (
+               transfer_history_id, payment_transfer_id, event_type, from_status, to_status, inquiry_seq,
+               http_status, bank_result_code, detail_message, trace_id, occurred_at, created_by)
+        VALUES (
+               seq_payment_transfer_history.NEXTVAL, #{paymentTransferId}, #{eventType}, #{fromStatus}, #{toStatus},
+               #{inquirySeq}, #{httpStatus}, #{bankResultCode}, #{detailMessage}, #{traceId}, #{occurredAt},
+               #{createdBy})
+    </insert>
+
+    <select id="selectById" resultMap="paymentTransfer">
+        /* PaymentTransferMapper.selectById */
+        SELECT <include refid="transferColumns"/>
+          FROM payment_transfer t
+          JOIN card_company c
+            ON c.card_company_code = t.card_company_code
+         WHERE t.payment_transfer_id = #{paymentTransferId}
+    </select>
+
+    <select id="selectByTransferNo" resultMap="paymentTransfer">
+        /* PaymentTransferMapper.selectByTransferNo */
+        SELECT <include refid="transferColumns"/>
+          FROM payment_transfer t
+          JOIN card_company c
+            ON c.card_company_code = t.card_company_code
+         WHERE t.transfer_no = #{transferNo}
+    </select>
+
+    <select id="selectByMonth" resultMap="paymentTransfer">
+        /* PaymentTransferMapper.selectByMonth */
+        SELECT <include refid="transferColumns"/>
+          FROM payment_transfer t
+          JOIN card_company c
+            ON c.card_company_code = t.card_company_code
+         WHERE t.billing_month = #{billingMonth}
+         ORDER BY t.card_company_code
+    </select>
+
+    <!-- ix_payment_transfer_01(transfer_status, next_inquiry_at) -->
+    <select id="selectDueInquiries" resultType="long">
+        /* PaymentTransferMapper.selectDueInquiries */
+        SELECT payment_transfer_id
+          FROM payment_transfer
+         WHERE transfer_status = 'PROCESSING'
+           AND next_inquiry_at &lt;= #{now}
+         ORDER BY next_inquiry_at, payment_transfer_id
+         FETCH FIRST #{limit} ROWS ONLY
+    </select>
+
+    <select id="selectRequestedIds" resultType="long">
+        /* PaymentTransferMapper.selectRequestedIds */
+        SELECT payment_transfer_id
+          FROM payment_transfer
+         WHERE transfer_status = 'REQUESTED'
+           AND requested_at &lt;= #{requestedBefore}
+         ORDER BY payment_transfer_id
+    </select>
+
+    <select id="selectHistories" resultMap="transferHistory">
+        /* PaymentTransferMapper.selectHistories */
+        SELECT payment_transfer_id, event_type, from_status, to_status, inquiry_seq, http_status, bank_result_code,
+               detail_message, trace_id, occurred_at, created_by
+          FROM payment_transfer_history
+         WHERE payment_transfer_id = #{paymentTransferId}
+         ORDER BY occurred_at, transfer_history_id
+    </select>
+</mapper>
