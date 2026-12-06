@@ -57,6 +57,9 @@ public abstract class OracleTestSupport {
         registry.add("closing.resume-on-startup", () -> "false");
         // 마감 테스트가 적은 전표로도 청크 여러 개와 청크 사이 중단을 거치게 함
         registry.add("closing.chunk-size", () -> "2");
+        // 이체 재조회는 테스트가 시각을 옮겨 직접 부름. 주기 작업·기동 복구가 끼어들면 재조회 횟수가 흔들림
+        registry.add("transfer.inquiry.schedule-enabled", () -> "false");
+        registry.add("transfer.recover-on-startup", () -> "false");
     }
 
     protected static JdbcTemplate ownerJdbc() {
