@@ -11,6 +11,7 @@ public enum ErrorCode {
     NOT_CLAIM_APPROVER(HttpStatus.FORBIDDEN, "이 결의의 결재자가 아닙니다."),
     SELF_APPROVAL_NOT_ALLOWED(HttpStatus.FORBIDDEN, "본인이 작성한 결의는 승인할 수 없습니다."),
     CLAIM_NOT_FOUND(HttpStatus.NOT_FOUND, "결의를 찾을 수 없습니다."),
+    RECON_RESULT_NOT_FOUND(HttpStatus.NOT_FOUND, "대사 결과가 없습니다."),
     CLAIM_NOT_SUBMITTED(HttpStatus.CONFLICT, "이미 승인 또는 반려된 결의입니다."),
     CLAIM_HAS_CANCELED_TRANSACTION(HttpStatus.CONFLICT, "취소된 카드 내역이 담겨 있습니다. 반려 후 수정해 주세요."),
     CLAIM_SPANS_MONTHS(HttpStatus.CONFLICT, "서로 다른 달의 카드 내역이 담겨 있습니다. 반려 후 달별로 나눠 주세요."),
