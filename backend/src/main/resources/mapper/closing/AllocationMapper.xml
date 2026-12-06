@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cardsettlement.closing.mapper.AllocationMapper">
+
+    <resultMap id="allocationTarget" type="com.cardsettlement.closing.domain.AllocationTarget">
+        <constructor>
+            <arg column="journal_entry_id" javaType="_long"/>
+            <arg column="source_claim_id" javaType="_long"/>
+            <arg column="base_amount" javaType="java.math.BigDecimal"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="allocationRatio" type="com.cardsettlement.closing.domain.AllocationRatio">
+        <constructor>
+            <arg column="claim_id" javaType="_long"/>
+            <arg column="department_code" javaType="string"/>
+            <arg column="allocation_rate" javaType="_int"/>
+        </constructor>
+    </resultMap>
+
+    <!--
+        전표 ID 순 키셋 페이징. 마감 시작 뒤에는 이 달 전표가 새로 생기지 않아(승인 409, 반대 분개 대기)
+        시퀀스 캐시로 ID가 커밋 순서와 달라도 대상이 빠지지 않음
+    -->
+    <select id="selectTargets" resultMap="allocationTarget">
+        /* AllocationMapper.selectTargets */
+        SELECT je.journal_entry_id,
+               je.source_claim_id,
+               NVL(SUM(CASE WHEN ac.account_type = 'EXPENSE' AND jl.debit_credit_type = 'D' THEN jl.amount
+                            WHEN ac.account_type = 'EXPENSE' AND jl.debit_credit_type = 'C' THEN -jl.amount
+                       END), 0) AS base_amount
+          FROM journal_entry je
+          JOIN journal_line jl ON jl.journal_entry_id = je.journal_entry_id
+          JOIN account_code ac ON ac.account_code = jl.account_code
+         WHERE je.accounting_month = #{closingMonth}
+        <if test="afterEntryId != null">
+           AND je.journal_entry_id &gt; #{afterEntryId}
+        </if>
+         GROUP BY je.journal_entry_id, je.source_claim_id
+         ORDER BY je.journal_entry_id
+         FETCH FIRST #{limit} ROWS ONLY
+    </select>
+
+    <select id="selectRatios" resultMap="allocationRatio">
+        /* AllocationMapper.selectRatios */
+        SELECT claim_id, department_code, allocation_rate
+          FROM expense_claim_allocation
+         WHERE claim_id IN
+        <foreach collection="claimIds" item="claimId" open="(" separator="," close=")">
+               #{claimId}
+        </foreach>
+         ORDER BY claim_id, department_code
+    </select>
+
+    <!-- 재실행 때 이미 있는 (마감월, 전표, 부서)는 uk_allocation_result 위반 → 쓰는 쪽이 건너뜀 -->
+    <insert id="insertResult">
+        /* AllocationMapper.insertResult */
+        INSERT INTO allocation_result (
+               allocation_result_id, closing_month, journal_entry_id, department_code, closing_run_id,
+               base_amount, allocation_rate, allocated_amount, remainder_yn, created_by)
+        VALUES (
+               seq_allocation_result.NEXTVAL, #{closingMonth}, #{journalEntryId}, #{departmentCode}, #{closingRunId},
+               #{baseAmount}, #{allocationRate}, #{allocatedAmount}, #{remainderYn}, #{createdBy})
+    </insert>
+</mapper>

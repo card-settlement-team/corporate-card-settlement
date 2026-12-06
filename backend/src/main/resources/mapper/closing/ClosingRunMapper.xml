@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cardsettlement.closing.mapper.ClosingRunMapper">
+
+    <resultMap id="closingRun" type="com.cardsettlement.closing.domain.ClosingRun">
+        <constructor>
+            <arg column="closing_run_id" javaType="_long"/>
+            <arg column="closing_month" javaType="string"/>
+            <arg column="run_no" javaType="_int"/>
+            <arg column="run_status" javaType="string"/>
+            <arg column="target_count" javaType="_int"/>
+            <arg column="processed_count" javaType="_int"/>
+            <arg column="last_processed_entry_id" javaType="long"/>
+            <arg column="allocated_total_amount" javaType="java.math.BigDecimal"/>
+            <arg column="job_execution_id" javaType="long"/>
+            <arg column="started_at" javaType="java.time.LocalDateTime"/>
+            <arg column="finished_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="runColumns">
+        closing_run_id, closing_month, run_no, run_status, target_count, processed_count, last_processed_entry_id,
+        allocated_total_amount, job_execution_id, started_at, finished_at
+    </sql>
+
+    <!-- 승인·반대 분개의 ROW EXCLUSIVE와 충돌. 진행 중인 전표 생성이 커밋할 때까지 기다림 -->
+    <update id="lockJournalEntryForClosingStart">
+        /* ClosingRunMapper.lockJournalEntryForClosingStart */
+        LOCK TABLE journal_entry IN SHARE MODE
+    </update>
+
+    <select id="selectActiveStatus" resultType="string">
+        /* ClosingRunMapper.selectActiveStatus */
+        SELECT run_status
+          FROM closing_run
+         WHERE closing_month = #{closingMonth}
+           AND run_status IN ('CLOSING', 'CONFIRMED')
+    </select>
+
+    <select id="selectMaxRunNo" resultType="_int">
+        /* ClosingRunMapper.selectMaxRunNo */
+        SELECT NVL(MAX(run_no), 0)
+          FROM closing_run
+         WHERE closing_month = #{closingMonth}
+    </select>
+
+    <select id="countEntries" resultType="_int">
+        /* ClosingRunMapper.countEntries */
+        SELECT COUNT(*)
+          FROM journal_entry
+         WHERE accounting_month = #{closingMonth}
+    </select>
+
+    <select id="nextClosingRunId" resultType="long">
+        /* ClosingRunMapper.nextClosingRunId */
+        SELECT seq_closing_run.NEXTVAL FROM DUAL
+    </select>
+
+    <!-- 같은 달 동시 시작은 ux_closing_run_active(실행 중·확정은 달마다 1행) 또는 uk_closing_run에 걸림 -->
+    <insert id="insertRun">
+        /* ClosingRunMapper.insertRun */
+        INSERT INTO closing_run (
+               closing_run_id, closing_month, run_no, run_status, target_count, started_at, created_by, updated_by)
+        VALUES (
+               #{closingRunId}, #{closingMonth}, #{runNo}, 'CLOSING', #{targetCount}, #{startedAt}, #{createdBy}, #{createdBy})
+    </insert>
+
+    <select id="selectRun" resultMap="closingRun">
+        /* ClosingRunMapper.selectRun */
+        SELECT <include refid="runColumns"/>
+          FROM closing_run
+         WHERE closing_run_id = #{closingRunId}
+    </select>
+
+    <select id="selectRuns" resultMap="closingRun">
+        /* ClosingRunMapper.selectRuns */
+        SELECT <include refid="runColumns"/>
+          FROM closing_run
+         WHERE closing_month = #{closingMonth}
+         ORDER BY run_no DESC
+    </select>
+
+    <select id="selectClosingRuns" resultMap="closingRun">
+        /* ClosingRunMapper.selectClosingRuns */
+        SELECT <include refid="runColumns"/>
+          FROM closing_run
+         WHERE run_status = 'CLOSING'
+         ORDER BY closing_run_id
+    </select>
+
+    <update id="updateJobExecutionId">
+        /* ClosingRunMapper.updateJobExecutionId */
+        UPDATE closing_run
+           SET job_execution_id = #{jobExecutionId},
+               updated_at = SYSTIMESTAMP,
+               updated_by = #{updatedBy}
+         WHERE closing_run_id = #{closingRunId}
+    </update>
+
+    <!-- 배부 결과 INSERT와 같은 청크 트랜잭션. 커밋된 위치까지만 처리된 것으로 남음 -->
+    <update id="updateProgress">
+        /* ClosingRunMapper.updateProgress */
+        UPDATE closing_run
+           SET last_processed_entry_id = #{lastProcessedEntryId},
+               processed_count = processed_count + #{processedCount},
+               allocated_total_amount = allocated_total_amount + #{allocatedAmount},
+               updated_at = SYSTIMESTAMP,
+               updated_by = #{updatedBy}
+         WHERE closing_run_id = #{closingRunId}
+           AND run_status = 'CLOSING'
+    </update>
+</mapper>
