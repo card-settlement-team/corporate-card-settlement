@@ -39,3 +39,8 @@ logging:
 closing:
   # 기획서 5.3 '500건씩'. 청크 하나가 한 트랜잭션이고 커밋마다 처리 위치를 남김
   chunk-size: 500
+
+transfer:
+  # 회사 출금 계좌(테이블 정의서 '공유 기준 데이터'). 이체할 때 payment_transfer에 복사
+  withdraw-bank-code: ${TRANSFER_WITHDRAW_BANK_CODE:999}
+  withdraw-account-no: ${TRANSFER_WITHDRAW_ACCOUNT_NO:100-000-000001}

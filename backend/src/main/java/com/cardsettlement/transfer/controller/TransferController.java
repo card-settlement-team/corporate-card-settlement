@@ -1,0 +1,51 @@
+package com.cardsettlement.transfer.controller;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.cardsettlement.transfer.dto.TransferDetailResponse;
+import com.cardsettlement.transfer.dto.TransferItemResponse;
+import com.cardsettlement.transfer.dto.TransferListResponse;
+import com.cardsettlement.transfer.dto.TransferPreviewResponse;
+import com.cardsettlement.transfer.service.TransferProcessingService;
+import com.cardsettlement.transfer.service.TransferService;
+
+@RestController
+@RequestMapping("/api/transfers")
+public class TransferController {
+
+    // 로그인 기능이 붙으면 재무 로그인 ID로 바꿈. 이체 실행(POST)은 멱등 기록에 사용자 ID가 필요해 로그인 연동 때 붙임
+    private static final String REQUESTED_BY = "SYSTEM";
+
+    private final TransferService transferService;
+    private final TransferProcessingService processingService;
+
+    public TransferController(TransferService transferService, TransferProcessingService processingService) {
+        this.transferService = transferService;
+        this.processingService = processingService;
+    }
+
+    @GetMapping
+    public TransferListResponse list(@RequestParam String month) {
+        return transferService.list(month);
+    }
+
+    @GetMapping("/preview")
+    public TransferPreviewResponse preview(@RequestParam String month) {
+        return transferService.preview(month);
+    }
+
+    @GetMapping("/{transferNo}")
+    public TransferDetailResponse detail(@PathVariable String transferNo) {
+        return transferService.detail(transferNo);
+    }
+
+    @PostMapping("/{transferNo}/inquiry")
+    public TransferItemResponse inquire(@PathVariable String transferNo) {
+        return processingService.inquireManually(transferNo, REQUESTED_BY);
+    }
+}
