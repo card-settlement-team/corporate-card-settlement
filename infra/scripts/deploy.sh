@@ -36,12 +36,13 @@ APP_IMAGES=(
   "${IMAGE_PREFIX}/mock-card"
   "${IMAGE_PREFIX}/mock-bank"
   "${IMAGE_PREFIX}/backend"
+  "${IMAGE_PREFIX}/frontend"
   "${IMAGE_PREFIX}/nginx"
 )
 
 # DB 및 애플리케이션 서비스 목록
 DB_SERVICES=("oracle-db" "postgres-db")
-APP_SERVICES=("mock-card" "mock-bank" "backend" "nginx")
+APP_SERVICES=("mock-card" "mock-bank" "backend" "frontend" "nginx")
 
 PREVIOUS_COMMIT=""
 SNAPSHOT_CREATED="false"
@@ -216,17 +217,17 @@ checkout_target_ref() {
   fi
 
   log "원격 저장소 최신화: git fetch --prune origin"
-  git -C "${REPO_ROOT}" fetch --prune origin
+  git -C "${REPO_ROOT}" fetch --prune origin || return 1
 
   if git -C "${REPO_ROOT}" rev-parse --verify --quiet "refs/remotes/origin/${TARGET_REF}" >/dev/null; then
     log "원격 브랜치 origin/${TARGET_REF} 체크아웃"
-    git -C "${REPO_ROOT}" checkout -B "${TARGET_REF}" "origin/${TARGET_REF}"
+    git -C "${REPO_ROOT}" checkout -B "${TARGET_REF}" "origin/${TARGET_REF}" || return 1
   elif git -C "${REPO_ROOT}" rev-parse --verify --quiet "${TARGET_REF}^{commit}" >/dev/null; then
     log "커밋/태그 ${TARGET_REF} 체크아웃"
-    git -C "${REPO_ROOT}" checkout --detach "${TARGET_REF}"
+    git -C "${REPO_ROOT}" checkout --detach "${TARGET_REF}" || return 1
   else
     error "대상 Git ref를 찾을 수 없습니다: ${TARGET_REF}"
-    exit 1
+    return 1
   fi
 
   log "배포 대상 커밋 확정: $(git -C "${REPO_ROOT}" rev-parse --short HEAD) ($(git -C "${REPO_ROOT}" log -1 --pretty=%s))"
@@ -245,7 +246,7 @@ validate_compose_config() {
   fi
 
   log "Docker Compose 설정 검증"
-  docker compose "${COMPOSE_ARGS[@]}" config --quiet
+  docker compose "${COMPOSE_ARGS[@]}" config --quiet || return 1
 }
 
 build_images() {
@@ -255,7 +256,7 @@ build_images() {
   fi
 
   log "애플리케이션 Docker 이미지 빌드 시작: ${APP_SERVICES[*]}"
-  docker compose "${COMPOSE_ARGS[@]}" build "${APP_SERVICES[@]}"
+  docker compose "${COMPOSE_ARGS[@]}" build "${APP_SERVICES[@]}" || return 1
   log "애플리케이션 Docker 이미지 빌드 완료"
 }
 
@@ -268,10 +269,10 @@ update_services() {
 
   # DB 컨테이너는 기존 데이터 볼륨을 유지하며 미기동 시에만 기동
   log "DB 서비스 상태 확인 및 기동 (데이터 볼륨 유지)"
-  docker compose "${COMPOSE_ARGS[@]}" up -d --no-recreate "${DB_SERVICES[@]}"
+  docker compose "${COMPOSE_ARGS[@]}" up -d --no-recreate "${DB_SERVICES[@]}" || return 1
 
   log "애플리케이션 및 Nginx 서비스 업데이트"
-  docker compose "${COMPOSE_ARGS[@]}" up -d --no-build --remove-orphans "${APP_SERVICES[@]}"
+  docker compose "${COMPOSE_ARGS[@]}" up -d --no-build --remove-orphans "${APP_SERVICES[@]}" || return 1
 }
 
 check_container_healthy() {
@@ -296,6 +297,12 @@ check_backend_ready_via_nginx() {
     'wget -qS -T 3 --spider "http://backend:8080/api/auth/me" 2>&1 | grep -qE "HTTP/1\.[01] [234][0-9][0-9]"' >/dev/null 2>&1
 }
 
+check_frontend_ready_via_nginx() {
+  # frontend 정적 컨테이너 헬스체크 및 SPA 라우팅(/login -> index.html 200) 검증
+  docker compose "${COMPOSE_ARGS[@]}" exec -T nginx sh -c \
+    'wget -qO- -T 3 "http://frontend:80/healthz" 2>/dev/null | grep -q "OK" && wget -qS -T 3 --spider "http://frontend:80/login" 2>&1 | grep -qE "HTTP/1\.[01] 200"' >/dev/null 2>&1
+}
+
 check_nginx_gateway() {
   # nginx:1.27-alpine의 BusyBox wget은 HTTPS 미지원이므로 내장 openssl s_client로 TLS + /healthz 200 검증
   docker compose "${COMPOSE_ARGS[@]}" exec -T nginx sh -c '
@@ -308,7 +315,7 @@ check_nginx_gateway() {
 
 verify_healthchecks() {
   if [[ "${DRY_RUN}" == "true" ]]; then
-    log "[DRY-RUN] 헬스체크 검증 대상 (timeout=${HEALTH_TIMEOUT}s): oracle-db, postgres-db, mock-card, mock-bank, backend, nginx(/healthz)"
+    log "[DRY-RUN] 헬스체크 검증 대상 (timeout=${HEALTH_TIMEOUT}s): oracle-db, postgres-db, mock-card, mock-bank, backend, frontend, nginx(/healthz)"
     return 0
   fi
 
@@ -341,8 +348,12 @@ verify_healthchecks() {
       failed_services+=("backend")
     fi
 
+    if ! check_container_healthy "frontend" || ! check_frontend_ready_via_nginx; then
+      failed_services+=("frontend")
+    fi
+
     if [[ ${#failed_services[@]} -eq 0 ]]; then
-      log "전체 서비스 헬스체크 통과 (oracle-db, postgres-db, mock-card, mock-bank, backend, nginx)"
+      log "전체 서비스 헬스체크 통과 (oracle-db, postgres-db, mock-card, mock-bank, backend, frontend, nginx)"
       return 0
     fi
 

@@ -121,6 +121,18 @@ services:
     networks:
       - card-settlement-net
 
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_USE_MOCK: "false"
+    image: card-settlement/frontend:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-3000}:80"
+    networks:
+      - card-settlement-net
+
   nginx:
     build:
       context: ./infra/nginx
@@ -133,10 +145,12 @@ services:
       NGINX_SERVER_NAME: ${NGINX_SERVER_NAME:-localhost}
       NGINX_HTTPS_PORT: ${NGINX_HTTPS_PORT:-18443}
       BACKEND_UPSTREAM: ${BACKEND_UPSTREAM:-http://backend:8080}
+      FRONTEND_UPSTREAM: ${FRONTEND_UPSTREAM:-http://frontend:80}
       SIM_BASIC_AUTH_USER: ${SIM_BASIC_AUTH_USER:?SIM_BASIC_AUTH_USER is required}
       SIM_BASIC_AUTH_PASSWORD: ${SIM_BASIC_AUTH_PASSWORD:?SIM_BASIC_AUTH_PASSWORD is required}
     depends_on:
       - backend
+      - frontend
       - mock-card
       - mock-bank
     networks:

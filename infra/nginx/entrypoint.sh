@@ -4,6 +4,7 @@ set -eu
 : "${NGINX_SERVER_NAME:=localhost}"
 : "${NGINX_HTTPS_PORT:=443}"
 : "${BACKEND_UPSTREAM:=http://backend:8080}"
+: "${FRONTEND_UPSTREAM:=http://frontend:80}"
 : "${SIM_BASIC_AUTH_USER:?SIM_BASIC_AUTH_USER is required}"
 : "${SIM_BASIC_AUTH_PASSWORD:?SIM_BASIC_AUTH_PASSWORD is required}"
 
@@ -26,7 +27,7 @@ if [ ! -f /etc/nginx/certs/server.crt ] || [ ! -f /etc/nginx/certs/server.key ];
     -subj "/CN=${NGINX_SERVER_NAME}" >/dev/null 2>&1
 fi
 
-envsubst '${NGINX_SERVER_NAME} ${NGINX_HTTPS_REDIRECT_HOST} ${BACKEND_UPSTREAM}' \
+envsubst '${NGINX_SERVER_NAME} ${NGINX_HTTPS_REDIRECT_HOST} ${BACKEND_UPSTREAM} ${FRONTEND_UPSTREAM}' \
   < /etc/nginx/templates/default.conf.template \
   > /etc/nginx/conf.d/default.conf
 
