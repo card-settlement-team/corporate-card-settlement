@@ -15,8 +15,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.cardsettlement.closing.batch.ClosingJobLauncher;
 import com.cardsettlement.closing.domain.ClosingRun;
+import com.cardsettlement.closing.dto.AllocationResultResponse;
 import com.cardsettlement.closing.dto.ClosingStatusResponse;
 import com.cardsettlement.closing.dto.ClosingStatusResponse.CardBillRecon;
+import com.cardsettlement.closing.mapper.AllocationMapper;
 import com.cardsettlement.closing.mapper.ClosingRunMapper;
 import com.cardsettlement.common.error.BusinessException;
 import com.cardsettlement.common.error.ErrorCode;
@@ -30,17 +32,21 @@ import com.cardsettlement.recon.mapper.CardBillReconMapper;
 public class MonthlyClosingService {
 
     private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("yyyyMM");
+    private static final int MAX_PAGE_SIZE = 100;
 
     private final ClosingRunMapper closingRunMapper;
+    private final AllocationMapper allocationMapper;
     private final CardBillReconMapper cardBillReconMapper;
     private final ClosingJobLauncher closingJobLauncher;
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
 
-    public MonthlyClosingService(ClosingRunMapper closingRunMapper, CardBillReconMapper cardBillReconMapper,
+    public MonthlyClosingService(ClosingRunMapper closingRunMapper, AllocationMapper allocationMapper,
+                                 CardBillReconMapper cardBillReconMapper,
                                  ClosingJobLauncher closingJobLauncher, PlatformTransactionManager transactionManager,
                                  Clock clock) {
         this.closingRunMapper = closingRunMapper;
+        this.allocationMapper = allocationMapper;
         this.cardBillReconMapper = cardBillReconMapper;
         this.closingJobLauncher = closingJobLauncher;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
@@ -63,6 +69,20 @@ public class MonthlyClosingService {
 
     public ClosingStatusResponse status(String month) {
         return status(parseMonth(month));
+    }
+
+    public AllocationResultResponse allocations(String month, String departmentCode, int page, int size) {
+        String closingMonth = parseMonth(month).format(MONTH);
+        if (page < 1) {
+            throw invalid("page", "1 이상이어야 합니다.");
+        }
+        if (size < 1 || size > MAX_PAGE_SIZE) {
+            throw invalid("size", "1 이상 " + MAX_PAGE_SIZE + " 이하여야 합니다.");
+        }
+        String department = departmentCode == null || departmentCode.isBlank() ? null : departmentCode;
+        return AllocationResultResponse.of(allocationMapper.selectDepartmentSummary(closingMonth), page, size,
+                allocationMapper.countResults(closingMonth, department),
+                allocationMapper.selectResults(closingMonth, department, (page - 1) * size, size));
     }
 
     /**
@@ -109,6 +129,10 @@ public class MonthlyClosingService {
         CardBillRecon recon = runs.isEmpty() || runs.get(0).isClosing()
                 ? null : cardBillReconMapper.selectSummaryCount(runs.get(0).closingRunId());
         return ClosingStatusResponse.of(closingMonth, runs, recon);
+    }
+
+    private static BusinessException invalid(String field, String message) {
+        return new BusinessException(ErrorCode.INVALID_REQUEST, List.of(new ErrorResponse.FieldError(field, message)));
     }
 
     public static YearMonth parseMonth(String month) {
