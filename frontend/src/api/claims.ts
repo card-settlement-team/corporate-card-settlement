@@ -1,6 +1,6 @@
 import { idempotencyHeaders, sendWithIdempotency } from '../lib/idempotency'
 import { api } from './client'
-import type { ApproverPreview, ClaimDetail, ClaimRequest } from './types'
+import type { ApproverPreview, ClaimDetail, ClaimRequest, ClaimStatus, ClaimSummary, Page } from './types'
 
 /** API-CLM-001 결의 임시 저장(생성). 멱등키 필수. 201 */
 export function createClaim(body: ClaimRequest, idempotencyKey: string): Promise<ClaimDetail> {
@@ -38,8 +38,20 @@ export async function getApproverPreview(): Promise<ApproverPreview> {
   return res.data
 }
 
+/** API-CLM-005 내 결의 현황 */
+export async function getMyClaims(query: { status?: ClaimStatus; page?: number; size?: number }): Promise<Page<ClaimSummary>> {
+  const res = await api.get<Page<ClaimSummary>>('/claims/my', { params: query })
+  return res.data
+}
+
+/** API-CLM-004 결의 삭제. 한 번도 상신하지 않은 DRAFT만(204) */
+export async function deleteClaim(claimId: number): Promise<void> {
+  await api.delete(`/claims/${claimId}`)
+}
+
 export const claimKeys = {
   all: ['claims'] as const,
+  my: (query: { status?: ClaimStatus; page?: number }) => ['claims', 'my', query] as const,
   detail: (claimId: number) => ['claims', 'detail', claimId] as const,
   approverPreview: ['claims', 'approver-preview'] as const,
 }

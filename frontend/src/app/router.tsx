@@ -4,7 +4,10 @@ import { RequireAuth, RequireRole } from '../auth/guards'
 import { AppLayout } from '../layouts/AppLayout'
 import { SimulatorPage } from '../pages/admin/SimulatorPage'
 import { ApprovalsPage } from '../pages/approvals/ApprovalsPage'
-import { ClaimCreatePage } from '../pages/claims/ClaimCreatePage'
+import { ClaimCreatePage, ClaimEditPage } from '../pages/claims/ClaimCreatePage'
+import { JournalEntriesPage } from '../pages/finance/JournalEntriesPage'
+import { CardTransactionsPage } from '../pages/my/CardTransactionsPage'
+import { MyClaimsPage } from '../pages/my/MyClaimsPage'
 import { ClosingPage } from '../pages/finance/ClosingPage'
 import { ReconciliationsPage } from '../pages/finance/ReconciliationsPage'
 import { TransfersPage } from '../pages/finance/TransfersPage'
@@ -17,6 +20,9 @@ import { MENU_GROUPS } from './menu'
 // 다 만든 화면. 여기 없는 메뉴는 PlaceholderPage("준비 중")로 뜬다.
 const PAGES: Record<string, ReactNode> = {
   '/my/claims/new': <ClaimCreatePage />,
+  '/my/card-transactions': <CardTransactionsPage />,
+  '/my/claims': <MyClaimsPage />,
+  '/finance/journal-entries': <JournalEntriesPage />,
   '/approvals': <ApprovalsPage />,
   '/finance/closings': <ClosingPage />,
   '/finance/reconciliations': <ReconciliationsPage />,
@@ -40,6 +46,9 @@ export const router = createBrowserRouter([
         <AppLayout />
       </RequireAuth>
     ),
-    children: [{ index: true, element: <HomePage /> }, ...pageRoutes, { path: '*', element: <NotFoundPage /> }],
+    children: [
+      { index: true, element: <HomePage /> },
+      ...pageRoutes,
+      { path: '/my/claims/:claimId/edit', element: <ClaimEditPage /> }, { path: '*', element: <NotFoundPage /> }],
   },
 ])
