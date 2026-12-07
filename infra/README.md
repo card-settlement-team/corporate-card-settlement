@@ -99,6 +99,23 @@ docker compose down
 3. 로컬 개발 환경에서 **데이터가 아직 없는 초기 상태**라면, 문제가 발생한 서비스의 컨테이너만 내리고 해당 볼륨(`corporate-card-settlement_oracle_data` 또는 `corporate-card-settlement_mock_postgres_data`)만 확인 후 재생성하세요.
    > 이미 필요한 데이터가 들어 있는 볼륨은 삭제하지 말고, 관리자 계정으로 접속해 수동 보정하세요.
 
+## 포트 노출 정책 및 배포 구성
+
+| 환경 | 실행 명령어 | 노출 포트 |
+|---|---|---|
+| 로컬 개발 | `docker compose up -d` | 모든 서비스 `127.0.0.1` 전용 바인딩 (Oracle `1521`, PostgreSQL `5432`, `mock-card` `8081`, `mock-bank` `8082`, Nginx `8080`/`8443`) |
+| 배포 환경 | `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d` | **Nginx `80`/`443`만 외부 노출** (DB 및 모의 서버 포트는 내부 네트워크 전용, 호스트 미노출) |
+
+## Nginx 리버스 프록시 & 보안
+
+- **HTTP → HTTPS**: `80` 포트로 들어오는 모든 요청을 `301` HTTPS로 영구 리다이렉트합니다.
+- **`/sim/**` Basic Auth 보호**: `/mock-card/sim/**`, `/mock-bank/sim/**`, `/sim/**` 경로는 `.env`의 `SIM_BASIC_AUTH_USER`/`SIM_BASIC_AUTH_PASSWORD`로 컨테이너 기동 시 동적 생성되는 `.htpasswd`로 보호됩니다.
+- **프록시 라우팅**:
+  - `/mock-card/**` → `mock-card:8081`
+  - `/mock-bank/**` → `mock-bank:8082`
+  - `/api/**` → `${BACKEND_UPSTREAM}` (로컬 기본 `http://host.docker.internal:8080`)
+- **TLS 인증서**: 운영 환경에서는 `/etc/nginx/certs/server.crt`, `server.key`를 볼륨 마운트하며, 미마운트 시 로컬 개발용 자체 서명 인증서가 자동 생성됩니다.
+
 ## 주의사항
 
 - 초기화 스크립트(`infra/oracle/init/01-init-accounts.sh`, `infra/postgres/init/01-init-mock-dbs.sh`)는 각 Named Volume이 **비어 있는 최초 기동 시에만 1회 실행**됩니다.

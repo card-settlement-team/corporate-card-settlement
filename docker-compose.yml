@@ -54,6 +54,70 @@ services:
     networks:
       - card-settlement-net
 
+  mock-card:
+    build:
+      context: ./mock-card
+    image: card-settlement/mock-card:local
+    container_name: card-settlement-mock-card
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MOCK_CARD_PORT:-8081}:8081"
+    environment:
+      MOCK_CARD_PORT: 8081
+      POSTGRES_HOST: postgres-db
+      POSTGRES_PORT: 5432
+      MOCK_CARD_DB: ${MOCK_CARD_DB:-mock_card}
+      MOCK_CARD_DB_USER: ${MOCK_CARD_DB_USER:-mock_card}
+      MOCK_CARD_DB_PASSWORD: ${MOCK_CARD_DB_PASSWORD:?MOCK_CARD_DB_PASSWORD is required}
+    depends_on:
+      postgres-db:
+        condition: service_healthy
+    networks:
+      - card-settlement-net
+
+  mock-bank:
+    build:
+      context: ./mock-bank
+    image: card-settlement/mock-bank:local
+    container_name: card-settlement-mock-bank
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MOCK_BANK_PORT:-8082}:8082"
+    environment:
+      MOCK_BANK_PORT: 8082
+      POSTGRES_HOST: postgres-db
+      POSTGRES_PORT: 5432
+      MOCK_BANK_DB: ${MOCK_BANK_DB:-mock_bank}
+      MOCK_BANK_DB_USER: ${MOCK_BANK_DB_USER:-mock_bank}
+      MOCK_BANK_DB_PASSWORD: ${MOCK_BANK_DB_PASSWORD:?MOCK_BANK_DB_PASSWORD is required}
+    depends_on:
+      postgres-db:
+        condition: service_healthy
+    networks:
+      - card-settlement-net
+
+  nginx:
+    build:
+      context: ./infra/nginx
+    image: card-settlement/nginx:local
+    container_name: card-settlement-nginx
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${NGINX_HTTP_PORT:-8080}:80"
+      - "127.0.0.1:${NGINX_HTTPS_PORT:-8443}:443"
+    environment:
+      NGINX_SERVER_NAME: ${NGINX_SERVER_NAME:-localhost}
+      BACKEND_UPSTREAM: ${BACKEND_UPSTREAM:-http://host.docker.internal:8080}
+      SIM_BASIC_AUTH_USER: ${SIM_BASIC_AUTH_USER:?SIM_BASIC_AUTH_USER is required}
+      SIM_BASIC_AUTH_PASSWORD: ${SIM_BASIC_AUTH_PASSWORD:?SIM_BASIC_AUTH_PASSWORD is required}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - mock-card
+      - mock-bank
+    networks:
+      - card-settlement-net
+
 volumes:
   oracle_data:
   mock_postgres_data:

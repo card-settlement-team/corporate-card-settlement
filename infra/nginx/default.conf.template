@@ -1,0 +1,103 @@
+server {
+    listen 80;
+    server_name ${NGINX_SERVER_NAME};
+
+    # 모든 HTTP 요청을 HTTPS로 영구 리다이렉트
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    server_name ${NGINX_SERVER_NAME};
+
+    ssl_certificate     /etc/nginx/certs/server.crt;
+    ssl_certificate_key /etc/nginx/certs/server.key;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_ciphers         HIGH:!aNULL:!MD5;
+    ssl_prefer_server_ciphers on;
+
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+
+    # Docker 내장 DNS (컨테이너 기동 순서와 무관하게 업스트림 해석)
+    resolver 127.0.0.11 valid=30s ipv6=off;
+
+    # 모의 카드사 제어 API (/sim/**) — Basic Auth 보호
+    location ^~ /mock-card/sim/ {
+        auth_basic "Mock Card Simulation";
+        auth_basic_user_file /etc/nginx/auth/.htpasswd;
+
+        set $mock_card_upstream http://mock-card:8081;
+        rewrite ^/mock-card/(.*)$ /$1 break;
+        proxy_pass $mock_card_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # 모의 카드사 일반 API 프록시
+    location ^~ /mock-card/ {
+        set $mock_card_upstream http://mock-card:8081;
+        rewrite ^/mock-card/(.*)$ /$1 break;
+        proxy_pass $mock_card_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # 모의 은행 제어 API (/sim/**) — Basic Auth 보호
+    location ^~ /mock-bank/sim/ {
+        auth_basic "Mock Bank Simulation";
+        auth_basic_user_file /etc/nginx/auth/.htpasswd;
+
+        set $mock_bank_upstream http://mock-bank:8082;
+        rewrite ^/mock-bank/(.*)$ /$1 break;
+        proxy_pass $mock_bank_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # 모의 은행 일반 API 프록시 (NO_RESPONSE 모드 대응을 위해 read_timeout 10s 유지)
+    location ^~ /mock-bank/ {
+        set $mock_bank_upstream http://mock-bank:8082;
+        rewrite ^/mock-bank/(.*)$ /$1 break;
+        proxy_pass $mock_bank_upstream;
+        proxy_http_version 1.1;
+        proxy_read_timeout 10s;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # 직접 /sim/** 경로 접근 차단·보호 (Basic Auth)
+    location ^~ /sim/ {
+        auth_basic "Simulation Control";
+        auth_basic_user_file /etc/nginx/auth/.htpasswd;
+        return 404;
+    }
+
+    # 메인 백엔드 API 프록시
+    location ^~ /api/ {
+        set $backend_upstream ${BACKEND_UPSTREAM};
+        proxy_pass $backend_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location = /healthz {
+        access_log off;
+        return 200 "OK\n";
+    }
+}
