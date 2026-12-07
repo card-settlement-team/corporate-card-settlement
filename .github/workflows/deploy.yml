@@ -51,6 +51,7 @@ jobs:
           TARGET_REF: ${{ inputs.target_ref }}
           HEALTH_TIMEOUT: ${{ inputs.health_timeout }}
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
@@ -58,8 +59,9 @@ jobs:
         run: |
           set -euo pipefail
 
-          if ! [[ "${TARGET_REF}" =~ ^[A-Za-z0-9._/@^-]+$ ]]; then
-            echo "::error::허용되지 않은 문자가 포함된 target_ref입니다: ${TARGET_REF}"
+          # Git ref 인젝션 및 옵션 해석(--upload-pack 등) 방지
+          if ! [[ "${TARGET_REF}" =~ ^[A-Za-z0-9._/@-]+$ ]] || [[ "${TARGET_REF}" == -* ]] || [[ "${TARGET_REF}" == *".."* ]]; then
+            echo "::error::허용되지 않은 형식의 target_ref입니다: ${TARGET_REF}"
             exit 1
           fi
 
@@ -78,6 +80,28 @@ jobs:
           if [[ ${#missing[@]} -gt 0 ]]; then
             echo "::error::필수 GitHub Secrets가 등록되지 않았습니다: ${missing[*]}"
             echo "infra/DEPLOYMENT_CD.md의 GitHub Secrets 등록 가이드를 참고해 운영 서버 정보를 먼저 설정하세요."
+            exit 1
+          fi
+
+          if ! [[ "${DEPLOY_HOST}" =~ ^[A-Za-z0-9._:-]+$ ]] || [[ "${DEPLOY_HOST}" == -* ]]; then
+            echo "::error::허용되지 않은 형식의 DEPLOY_HOST입니다."
+            exit 1
+          fi
+
+          if [[ -n "${DEPLOY_PORT}" ]]; then
+            if ! [[ "${DEPLOY_PORT}" =~ ^[0-9]+$ ]] || [[ "${DEPLOY_PORT}" -lt 1 ]] || [[ "${DEPLOY_PORT}" -gt 65535 ]]; then
+              echo "::error::DEPLOY_PORT는 1~65535 범위의 정수여야 합니다."
+              exit 1
+            fi
+          fi
+
+          if ! [[ "${DEPLOY_USER}" =~ ^[A-Za-z_][A-Za-z0-9._-]*$ ]]; then
+            echo "::error::허용되지 않은 형식의 DEPLOY_USER입니다."
+            exit 1
+          fi
+
+          if ! [[ "${DEPLOY_PATH}" =~ ^/[A-Za-z0-9._/-]+$ ]] || [[ "${DEPLOY_PATH}" == *".."* ]]; then
+            echo "::error::DEPLOY_PATH는 '..' 없는 절대 경로여야 합니다."
             exit 1
           fi
 
@@ -105,11 +129,8 @@ jobs:
         run: |
           set -euo pipefail
           SSH_PORT="${DEPLOY_PORT:-22}"
-          DRY_RUN_FLAG=""
-          if [[ "${DRY_RUN}" == "true" ]]; then
-            DRY_RUN_FLAG="--dry-run"
-          fi
 
+          # 인자를 원격 쉘 문자열에 직접 보간하지 않고 bash -s 위치 인자로 안전하게 전달
           ssh \
             -i "${HOME}/.ssh/deploy_key" \
             -p "${SSH_PORT}" \
@@ -118,7 +139,20 @@ jobs:
             -o UserKnownHostsFile="${HOME}/.ssh/known_hosts" \
             -o ConnectTimeout=15 \
             "${DEPLOY_USER}@${DEPLOY_HOST}" \
-            "cd '${DEPLOY_PATH}' && ./infra/scripts/deploy.sh --ref '${TARGET_REF}' --health-timeout '${HEALTH_TIMEOUT}' ${DRY_RUN_FLAG}"
+            bash -s -- "${DEPLOY_PATH}" "${TARGET_REF}" "${HEALTH_TIMEOUT}" "${DRY_RUN}" <<'REMOTE_EOF'
+          set -euo pipefail
+          deploy_path="$1"
+          target_ref="$2"
+          health_timeout="$3"
+          dry_run="$4"
+
+          cd -- "${deploy_path}"
+          args=(--ref "${target_ref}" --health-timeout "${health_timeout}")
+          if [[ "${dry_run}" == "true" ]]; then
+            args+=(--dry-run)
+          fi
+          exec ./infra/scripts/deploy.sh "${args[@]}"
+          REMOTE_EOF
 
       - name: Cleanup SSH credentials
         if: always()

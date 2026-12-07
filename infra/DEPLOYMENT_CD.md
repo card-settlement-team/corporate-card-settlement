@@ -45,8 +45,22 @@ GitHub 저장소 **Settings → Environments**에서 `staging`, `production` 환
 | `DEPLOY_PORT` | 선택 | SSH 포트 (미등록 시 기본값 `22`) | SSH 포트 변경 시에만 등록 |
 | `DEPLOY_USER` | 필수 | 서버 배포 전용 계정명 | Ubuntu 초기 설정에서 생성한 계정 (예: `deploy`) |
 | `DEPLOY_SSH_KEY` | 필수 | 배포 전용 SSH 개인키 (Ed25519 권장) | `ssh-keygen -t ed25519 -C "github-actions-deploy" -f deploy_ed25519 -N ""` |
-| `DEPLOY_SSH_KNOWN_HOSTS` | 필수 | 대상 서버의 SSH 호스트 공개키 목록 | `ssh-keyscan -p <PORT> -H <DEPLOY_HOST>` 출력값 전체 |
-| `DEPLOY_PATH` | 필수 | 서버 내 저장소 절대 경로 | 예: `/opt/corporate-card-settlement` |
+| `DEPLOY_SSH_KNOWN_HOSTS` | 필수 | 신뢰 경로로 지문 검증을 마친 대상 서버 SSH 호스트 공개키 | 아래 **SSH 호스트 키 지문 검증 절차** 참고 |
+| `DEPLOY_PATH` | 필수 | 서버 내 저장소 절대 경로 (`..` 불가) | 예: `/opt/corporate-card-settlement` |
+
+### SSH 호스트 키 지문 검증 절차 (`DEPLOY_SSH_KNOWN_HOSTS`)
+단순 `ssh-keyscan` 결과만 그대로 등록(TOFU)하면 최초 수집 시 중간자 공격(MITM)에 노출될 수 있습니다. 반드시 **신뢰 가능한 별도 경로(클라우드 콘솔 / 직렬 콘솔 / 이미 검증된 세션)**에서 지문을 대조한 뒤 등록합니다.
+
+1. **운영 서버 내부(클라우드 웹 콘솔 등 신뢰 경로)**에서 실제 Ed25519 호스트 키 지문 확인:
+   ```bash
+   ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256
+   ```
+2. **로컬 관리자 PC**에서 원격 호스트 키 수집 및 지문 출력:
+   ```bash
+   ssh-keyscan -p <PORT> -t ed25519 -H <DEPLOY_HOST> > /tmp/known_hosts.candidate
+   ssh-keygen -lf /tmp/known_hosts.candidate -E sha256
+   ```
+3. 두 출력의 `SHA256:...` 지문이 **완전히 일치**함을 확인한 뒤 `/tmp/known_hosts.candidate` 내용을 GitHub Secret `DEPLOY_SSH_KNOWN_HOSTS`에 등록하고 임시 파일을 삭제합니다.
 
 > **주의**: DB 비밀번호, `JWT_SECRET`, `SIM_BASIC_AUTH_PASSWORD` 등 런타임 애플리케이션 비밀값은 GitHub Secrets가 아닌 **운영 서버의 `/opt/corporate-card-settlement/.env` (`chmod 600`)**에서만 관리합니다.
 
@@ -238,9 +252,35 @@ sudo -u deploy ./infra/scripts/deploy.sh --ref develop --dry-run
 2. **Nginx 정적 서빙 연결**: `infra/nginx/Dockerfile` 또는 `docker-compose.yml`에서 빌드된 `dist/`를 Nginx에 마운트/복사하고, `infra/nginx/default.conf.template`의 `location /`을 SPA 라우팅(`try_files $uri $uri/ /index.html;`)으로 교체
 3. **MSW 비활성화 확인**: 운영 빌드 시 `VITE_USE_MOCK=false`를 기본값으로 고정하여 `mockServiceWorker.js`가 프로덕션에서 등록되지 않도록 검증
 
+### 프론트엔드 합류 시 `deploy.sh` 확장 방법
+- **방식 A (권장 — Nginx 멀티스테이지 이미지에 `frontend/dist` 통합)**:
+  - Nginx 빌드 컨텍스트에서 `frontend`를 빌드해 `/usr/share/nginx/html`에 복사하면 `nginx` 단일 이미지에 포함되므로 `deploy.sh`의 `APP_IMAGES`/`APP_SERVICES` 변경이 필요 없습니다.
+  - 헬스체크만 `verify_healthchecks()`에서 `https://127.0.0.1/`의 HTTP 200 및 `index.html` 응답 확인을 추가하면 됩니다.
+- **방식 B (별도 `frontend` 컨테이너 운영)**:
+  1. `deploy.sh`의 `APP_IMAGES`에 `"${IMAGE_PREFIX}/frontend"` 추가
+  2. `deploy.sh`의 `APP_SERVICES`에 `"frontend"` 추가 (`nginx` 앞 순서 권장)
+  3. `verify_healthchecks()`에 `check_container_healthy "frontend"` 및 `check_upstream_via_nginx "http://frontend:80/"` 검증 추가
+
 ---
 
-## 6. 실제 운영 배포 전 팀원 협의 사항 체크리스트
+## 6. Flyway 마이그레이션과 애플리케이션 롤백의 호환성 및 한계
+
+`deploy.sh`의 자동 롤백은 **애플리케이션 컨테이너 이미지와 Git 커밋**만 직전 상태로 되돌리며, **DB 볼륨(`oracle_data`, `mock_postgres_data`)과 이미 적용된 Flyway 마이그레이션은 자동으로 되돌리지 않습니다.**
+
+### 호환성 한계
+1. **비하위호환(Destructive) 스키마 변경 시 롤백 실패**: 신규 마이그레이션에서 `DROP COLUMN`, `RENAME COLUMN`, 기본값 없는 `NOT NULL` 컬럼 추가, 제약조건 강화 등이 수행되면 직전 버전 애플리케이션이 구 스키마를 기대해 런타임 SQL 오류가 발생합니다.
+2. **Flyway `outOfOrder` / 검증 이슈**: 직전 버전 애플리케이션 코드에는 신규 버전의 `V*__*.sql` 파일이 없으므로, `spring.flyway.validate-on-migrate=true`(기본값) 환경에서는 `flyway_schema_history`에 기록된 상위 버전 마이그레이션이 로컬에 존재하지 않는 상태로 기동될 수 있습니다. (Flyway 기본 설정은 DB에 이미 적용된 더 높은 버전을 허용하지만, 체크섬 변경이나 삭제된 중간 마이그레이션이 있으면 기동이 실패합니다.)
+3. **데이터 변환(Data Migration) 불가역성**: 마이그레이션 중 기존 행 데이터를 덮어쓴 경우 앱 롤백만으로 원복할 수 없습니다.
+
+### 안전한 운영 배포 원칙 (Expand-and-Contract 패턴)
+1. **배포 전 DB 백업 필수**: Flyway 신규 마이그레이션이 포함된 배포 전에는 반드시 Oracle/PostgreSQL 백업을 먼저 수행합니다.
+2. **하위 호환 우선(Expand)**: 신규 컬럼은 `NULL` 허용 또는 `DEFAULT` 값으로 추가하고, 기존 컬럼/테이블은 즉시 삭제하지 않습니다.
+3. **2단계 정리(Contract)**: 구버전으로 롤백할 가능성이 사라진 다음 릴리스에서 사용하지 않는 컬럼/제약을 제거합니다.
+4. **비하위호환 장애 시 복구**: 앱 자동 롤백 대신 ① 수정 마이그레이션(Forward-fix)을 배포하거나, ② 배포 직전 백업본으로 DB를 복구한 뒤 직전 버전 앱을 기동합니다.
+
+---
+
+## 7. 실제 운영 배포 전 팀원 협의 사항 체크리스트
 
 - [ ] **PR #11 병합 순서 확정**: `feature/integration-infra`(PR #11) → `develop` 병합 후 `feature/deployment-cd` 병합
 - [ ] **운영 서버 및 도메인 확정**: 클라우드 벤더, 인스턴스 사양(권장 4 vCPU / 16 GB RAM), 도메인 DNS 및 TLS 인증서 발급 주체

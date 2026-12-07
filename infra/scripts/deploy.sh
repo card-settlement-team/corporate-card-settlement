@@ -29,13 +29,14 @@ SKIP_GIT="${SKIP_GIT:-false}"
 ROLLBACK_ONLY="${ROLLBACK_ONLY:-false}"
 ALLOW_PLACEHOLDER_ENV="${ALLOW_PLACEHOLDER_ENV:-false}"
 DEPLOY_STATE_DIR="${DEPLOY_STATE_DIR:-/var/tmp/card-settlement-deploy}"
+IMAGE_PREFIX="${IMAGE_PREFIX:-card-settlement}"
 
 # 롤백 대상 애플리케이션 이미지 목록 (DB 이미지는 공식 고정 태그 사용)
 APP_IMAGES=(
-  "card-settlement/mock-card"
-  "card-settlement/mock-bank"
-  "card-settlement/backend"
-  "card-settlement/nginx"
+  "${IMAGE_PREFIX}/mock-card"
+  "${IMAGE_PREFIX}/mock-bank"
+  "${IMAGE_PREFIX}/backend"
+  "${IMAGE_PREFIX}/nginx"
 )
 
 # DB 및 애플리케이션 서비스 목록
@@ -44,6 +45,7 @@ APP_SERVICES=("mock-card" "mock-bank" "backend" "nginx")
 
 PREVIOUS_COMMIT=""
 SNAPSHOT_CREATED="false"
+SNAPSHOT_IMAGE_COUNT=0
 COMPOSE_ARGS=()
 
 log() {
@@ -114,8 +116,8 @@ parse_args() {
     exit 1
   fi
 
-  if ! [[ "${TARGET_REF}" =~ ^[A-Za-z0-9._/@^-]+$ ]]; then
-    error "허용되지 않은 문자가 포함된 Git ref입니다: ${TARGET_REF}"
+  if ! [[ "${TARGET_REF}" =~ ^[A-Za-z0-9._/@-]+$ ]] || [[ "${TARGET_REF}" == -* ]] || [[ "${TARGET_REF}" == *".."* ]]; then
+    error "허용되지 않은 형식의 Git ref입니다: ${TARGET_REF}"
     exit 1
   fi
 }
@@ -186,16 +188,19 @@ snapshot_current_state() {
 
   printf '%s\n' "${PREVIOUS_COMMIT}" > "${DEPLOY_STATE_DIR}/previous_commit"
 
+  SNAPSHOT_IMAGE_COUNT=0
   for img in "${APP_IMAGES[@]}"; do
     if docker image inspect "${img}:local" >/dev/null 2>&1; then
       docker tag "${img}:local" "${img}:rollback"
       log "이미지 스냅샷 저장: ${img}:local -> ${img}:rollback"
+      SNAPSHOT_IMAGE_COUNT=$((SNAPSHOT_IMAGE_COUNT + 1))
     else
       warn "기존 이미지가 없어 스냅샷 생략: ${img}:local"
     fi
   done
 
   SNAPSHOT_CREATED="true"
+  log "이미지 스냅샷 완료 (${SNAPSHOT_IMAGE_COUNT}/${#APP_IMAGES[@]}개)"
 }
 
 checkout_target_ref() {
@@ -279,16 +284,25 @@ check_container_healthy() {
   [[ "${status}" == "healthy" || "${status}" == "running" ]]
 }
 
-check_upstream_via_nginx() {
+check_actuator_up_via_nginx() {
   local url="$1"
-  docker compose "${COMPOSE_ARGS[@]}" exec -T nginx \
-    wget -qO- --timeout=3 "${url}" >/dev/null 2>&1
+  docker compose "${COMPOSE_ARGS[@]}" exec -T nginx sh -c \
+    'wget -qO- -T 3 "$1" 2>/dev/null | grep -q "\"UP\""' -- "${url}" >/dev/null 2>&1
+}
+
+check_backend_ready_via_nginx() {
+  # backend는 Actuator 미포함이므로 Tomcat/Spring/Flyway 기동 완료 후 HTTP 2xx~4xx 응답 여부로 검증
+  docker compose "${COMPOSE_ARGS[@]}" exec -T nginx sh -c \
+    'wget -qS -T 3 --spider "http://backend:8080/api/auth/me" 2>&1 | grep -qE "HTTP/1\.[01] [234][0-9][0-9]"' >/dev/null 2>&1
 }
 
 check_nginx_gateway() {
+  # nginx:1.27-alpine의 BusyBox wget은 HTTPS 미지원이므로 내장 openssl s_client로 TLS + /healthz 200 검증
   docker compose "${COMPOSE_ARGS[@]}" exec -T nginx sh -c '
     nginx -t >/dev/null 2>&1 &&
-    wget --no-check-certificate -qO- --timeout=3 https://127.0.0.1/healthz | grep -q "OK"
+    resp="$(printf "GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" | openssl s_client -quiet -connect 127.0.0.1:443 2>/dev/null || true)" &&
+    printf "%s" "${resp}" | grep -q "HTTP/1.1 200" &&
+    printf "%s" "${resp}" | grep -q "OK"
   ' >/dev/null 2>&1
 }
 
@@ -300,33 +314,34 @@ verify_healthchecks() {
 
   log "전체 서비스 헬스체크 검증 시작 (최대 ${HEALTH_TIMEOUT}초 대기)"
   local deadline=$((SECONDS + HEALTH_TIMEOUT))
+  local failed_services=()
 
   while (( SECONDS < deadline )); do
-    local all_ok="true"
+    failed_services=()
 
     for svc in "${DB_SERVICES[@]}"; do
       if ! check_container_healthy "${svc}"; then
-        all_ok="false"
+        failed_services+=("${svc}")
       fi
     done
 
     if ! check_container_healthy "nginx" || ! check_nginx_gateway; then
-      all_ok="false"
+      failed_services+=("nginx")
     fi
 
-    if ! check_container_healthy "mock-card" || ! check_upstream_via_nginx "http://mock-card:8081/actuator/health"; then
-      all_ok="false"
+    if ! check_container_healthy "mock-card" || ! check_actuator_up_via_nginx "http://mock-card:8081/actuator/health"; then
+      failed_services+=("mock-card")
     fi
 
-    if ! check_container_healthy "mock-bank" || ! check_upstream_via_nginx "http://mock-bank:8082/actuator/health"; then
-      all_ok="false"
+    if ! check_container_healthy "mock-bank" || ! check_actuator_up_via_nginx "http://mock-bank:8082/actuator/health"; then
+      failed_services+=("mock-bank")
     fi
 
-    if ! check_container_healthy "backend" || ! check_upstream_via_nginx "http://backend:8080/actuator/health"; then
-      all_ok="false"
+    if ! check_container_healthy "backend" || ! check_backend_ready_via_nginx; then
+      failed_services+=("backend")
     fi
 
-    if [[ "${all_ok}" == "true" ]]; then
+    if [[ ${#failed_services[@]} -eq 0 ]]; then
       log "전체 서비스 헬스체크 통과 (oracle-db, postgres-db, mock-card, mock-bank, backend, nginx)"
       return 0
     fi
@@ -334,7 +349,7 @@ verify_healthchecks() {
     sleep "${HEALTH_INTERVAL}"
   done
 
-  error "헬스체크 시간 초과 (${HEALTH_TIMEOUT}초). 현재 컨테이너 상태:"
+  error "헬스체크 시간 초과 (${HEALTH_TIMEOUT}초). 미통과 서비스: ${failed_services[*]}"
   docker compose "${COMPOSE_ARGS[@]}" ps >&2 || true
   return 1
 }
@@ -363,6 +378,16 @@ rollback() {
     fi
   done
 
+  if [[ "${restored_images}" -eq 0 && ! -f "${DEPLOY_STATE_DIR}/last_good_commit" ]]; then
+    warn "초기 배포 실패: 복원할 :rollback 이미지 및 직전 정상 배포 이력이 없습니다."
+    warn "데이터 볼륨(oracle_data, mock_postgres_data)은 보존한 채 자동 롤백을 생략하고 종료합니다."
+    if [[ -n "${target_commit}" && "${SKIP_GIT}" != "true" ]]; then
+      git -C "${REPO_ROOT}" checkout --detach "${target_commit}" >/dev/null 2>&1 || true
+    fi
+    docker compose "${COMPOSE_ARGS[@]}" ps >&2 || true
+    return 1
+  fi
+
   if [[ -n "${target_commit}" && "${SKIP_GIT}" != "true" ]]; then
     git -C "${REPO_ROOT}" checkout --detach "${target_commit}" || warn "Git 롤백 체크아웃 실패: ${target_commit}"
   fi
@@ -370,7 +395,7 @@ rollback() {
   if [[ "${restored_images}" -gt 0 ]]; then
     docker compose "${COMPOSE_ARGS[@]}" up -d --no-build --remove-orphans "${APP_SERVICES[@]}"
   else
-    warn "저장된 :rollback 이미지가 없어 직전 커밋 기준으로 재빌드합니다."
+    warn "저장된 :rollback 이미지가 없어 직전 정상 커밋(${target_commit:-unknown}) 기준으로 재빌드합니다."
     docker compose "${COMPOSE_ARGS[@]}" up -d --build --remove-orphans "${APP_SERVICES[@]}"
   fi
 
@@ -417,7 +442,7 @@ main() {
   ); then
     error "배포 단계 중 오류가 발생했습니다."
     if [[ "${SNAPSHOT_CREATED}" == "true" && "${DRY_RUN}" != "true" ]]; then
-      rollback
+      rollback || true
     fi
     exit 1
   fi
