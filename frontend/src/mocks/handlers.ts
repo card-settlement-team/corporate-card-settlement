@@ -29,6 +29,9 @@ import {
   toClaimDetail,
   type MockClaim,
 } from './db'
+import { allocationResult, cardBillRecon, closingState, homeClosingInfo, startClosing } from './closing'
+import { simModes } from './sim'
+import { bankRecon, bankReconMismatchTotal, runBankRecon, transfers } from './transfers'
 
 // API 명세서의 예시 응답·오류 코드대로 동작하는 가짜 API.
 // 화면을 하나 만들 때마다 그 화면이 쓰는 API를 여기에 더한다.
@@ -49,6 +52,7 @@ function currentUser(request: Request): MockUser | null {
 }
 
 const unauthorized = () => error(401, 'UNAUTHORIZED', '로그인이 필요합니다.')
+const forbidden = () => error(403, 'FORBIDDEN', '이 기능을 사용할 권한이 없습니다.')
 
 /**
  * 멱등 처리(API 명세서 공통 규칙). 같은 키·같은 요청이면 처음 응답, 같은 키·다른 요청이면 409.
@@ -165,6 +169,13 @@ export const handlers = [
       summary.pendingApprovalCount = [...claims.values()].filter(
         (c) => c.approverId === user.id && c.claimStatus === 'SUBMITTED',
       ).length
+    }
+    if (summary.closingStatus !== null) {
+      const info = homeClosingInfo()
+      summary.closingMonth = info.closingMonth
+      summary.closingStatus = info.closingStatus
+      summary.reconMismatchCount = info.mismatch + bankReconMismatchTotal()
+      summary.processingTransferCount = transfers.filter((t) => t.status === 'REQUESTED' || t.status === 'PROCESSING').length
     }
     summary.unclaimedCount = cardTransactions.filter(
       (t) => t.ownerId === user.id && t.transactionType === 'APPROVAL' && !isCanceled(t) && !claimedBy.has(t.cardTransactionId),
@@ -439,5 +450,98 @@ export const handlers = [
     addHistory(claim, { actionType: 'REJECT', actorName: user.name, reason, actedAt: decidedAt })
     const res: DecisionResponse = { claimId: claim.claimId, claimStatus: 'REJECTED', journalEntryId: null, entryNo: null, decidedAt }
     return HttpResponse.json(res)
+  }),
+
+  // ── 월 마감 (API-CLS-001~003) ──
+  http.post('/api/closings/:month/runs', async ({ request, params }) => {
+    await delay(400)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('FINANCE')) return forbidden()
+    const result = startClosing(String(params.month))
+    if (!result.ok) {
+      const fieldErrors = result.code === 'INVALID_REQUEST' ? [{ field: 'month', message: 'YYYY-MM 형식이어야 합니다.' }] : null
+      return error(result.status, result.code, result.message, fieldErrors)
+    }
+    return HttpResponse.json(result.state, { status: 202 })
+  }),
+
+  http.get('/api/closings/:month', async ({ request, params }) => {
+    await delay(150)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('FINANCE')) return forbidden()
+    const month = String(params.month)
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+      return error(400, 'INVALID_REQUEST', '입력값을 확인해 주세요.', [{ field: 'month', message: 'YYYY-MM 형식이어야 합니다.' }])
+    }
+    return HttpResponse.json(closingState(month))
+  }),
+
+  http.get('/api/closings/:month/allocations', async ({ request, params }) => {
+    await delay(250)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('FINANCE')) return forbidden()
+    const q = new URL(request.url).searchParams
+    return HttpResponse.json(
+      allocationResult(
+        String(params.month),
+        q.get('departmentCode'),
+        Number(q.get('page') ?? 1),
+        Math.min(Number(q.get('size') ?? 20), 100),
+      ),
+    )
+  }),
+
+  // ── 대사 (API-RCN-001~003) ──
+  http.get('/api/reconciliations/card-bills', async ({ request }) => {
+    await delay(250)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('FINANCE')) return forbidden()
+    const q = new URL(request.url).searchParams
+    const runNo = q.get('runNo') ? Number(q.get('runNo')) : undefined
+    const result = cardBillRecon(String(q.get('month')), runNo)
+    if (!result) return error(404, 'RECON_RESULT_NOT_FOUND', '대사 결과가 없습니다.')
+    return HttpResponse.json(result)
+  }),
+
+  http.post('/api/reconciliations/bank-transfers', async ({ request }) => {
+    await delay(600)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('FINANCE')) return forbidden()
+    const date = new URL(request.url).searchParams.get('date')
+    if (!date) return error(400, 'INVALID_REQUEST', '입력값을 확인해 주세요.', [{ field: 'date', message: '필수입니다.' }])
+    return HttpResponse.json(runBankRecon(date))
+  }),
+
+  http.get('/api/reconciliations/bank-transfers', async ({ request }) => {
+    await delay(200)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('FINANCE')) return forbidden()
+    const q = new URL(request.url).searchParams
+    const runNo = q.get('runNo') ? Number(q.get('runNo')) : undefined
+    const result = bankRecon(String(q.get('date')), runNo)
+    if (!result) return error(404, 'RECON_RESULT_NOT_FOUND', '대사 결과가 없습니다.')
+    return HttpResponse.json(result)
+  }),
+
+  // ── 모의 서버 모드 (IF-SIM-001). 제어판이 바꾸고 가짜 마감·대사가 본다 ──
+  http.get('/sim/:server/sim/mode', ({ params }) => {
+    const server = String(params.server) as keyof typeof simModes
+    const state = simModes[server]
+    if (!state) return HttpResponse.json({ code: 'NOT_FOUND', message: '없는 모의 서버입니다.' }, { status: 404 })
+    return HttpResponse.json({ server: server.toUpperCase(), ...state })
+  }),
+
+  http.post('/sim/:server/sim/mode', async ({ request, params }) => {
+    const server = String(params.server) as keyof typeof simModes
+    if (!simModes[server]) return HttpResponse.json({ code: 'NOT_FOUND', message: '없는 모의 서버입니다.' }, { status: 404 })
+    const body = (await request.json()) as Partial<(typeof simModes)['card']>
+    simModes[server] = { ...body, mode: body.mode ?? 'NORMAL', delayMillis: body.delayMillis ?? null, changedAt: now() }
+    return HttpResponse.json({ server: server.toUpperCase(), ...simModes[server] })
   }),
 ]

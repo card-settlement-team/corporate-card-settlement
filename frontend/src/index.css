@@ -51,3 +51,8 @@ body {
   padding-bottom: 6px !important;
   letter-spacing: 0.04em;
 }
+
+/* 대사 불일치 줄 */
+.row-mismatch > td {
+  background: #fef2f2 !important;
+}
