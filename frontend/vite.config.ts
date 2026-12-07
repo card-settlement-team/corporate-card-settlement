@@ -7,14 +7,14 @@ import { defineConfig } from 'vite'
 // - /sim/bank/**   → 모의 은행(8082)
 // - /sim/erp/**    → 모의 ERP(8083)
 // 포트는 backend application.yml의 external.* 기본값과 같다.
-// /sim/* 는 앞부분을 떼고 넘긴다(nginx와 같게 맞출 것, src/api/sim.ts의 TODO 참고).
+// /sim/card/X → 모의 카드사 /sim/X (nginx 규칙과 같게, src/api/sim.ts 참고).
 const MAIN_SERVER = process.env.VITE_PROXY_API ?? 'http://localhost:8080'
 
 function simProxy(prefix: string, target: string) {
   return {
     target,
     changeOrigin: true,
-    rewrite: (path: string) => path.replace(new RegExp(`^${prefix}`), ''),
+    rewrite: (path: string) => path.replace(new RegExp(`^${prefix}`), '/sim'),
   }
 }
 

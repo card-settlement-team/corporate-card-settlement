@@ -3,10 +3,10 @@ import { simApi } from './client'
 // 외부 시스템 제어판용 모의 서버 API(인터페이스 정의서 IF-SIM-001~004).
 // nginx가 /sim/card/**, /sim/bank/**, /sim/erp/**를 각 모의 서버로 바로 넘긴다(팀 합의 11/27).
 //
-// TODO(한승희 확인): nginx가 앞부분(/sim/card)을 떼고 넘기는지에 따라 실제 주소가 달라진다.
-//   떼고 넘기면 → /sim/card + /sim/mode = /sim/card/sim/mode (지금 설정)
-//   그대로 넘기면 → 모의 서버 경로에 맞춰 아래 path만 고친다.
-//   vite.config.ts의 개발 프록시도 같은 규칙(앞부분 떼기)으로 맞춰 두었다.
+// nginx 규칙(한승희 PR #11 infra/nginx/default.conf.template): /sim/card/X → mock-card:8081/sim/X
+//   예) /sim/card/mode → 모의 카드사 /sim/mode, /sim/card/cards → /sim/cards
+//   /sim/erp/**는 모의 ERP가 없어 503 ERP_NOT_ENABLED.
+//   vite.config.ts의 개발 프록시도 같은 규칙으로 맞춰 두었다.
 
 export type SimServer = 'card' | 'bank' | 'erp'
 
@@ -37,13 +37,13 @@ export interface SimModeRequest {
 
 /** IF-SIM-001 현재 모드 조회 */
 export async function getSimMode(server: SimServer): Promise<SimModeResponse> {
-  const res = await simApi.get<SimModeResponse>(simUrl(server, '/sim/mode'))
+  const res = await simApi.get<SimModeResponse>(simUrl(server, '/mode'))
   return res.data
 }
 
 /** IF-SIM-001 모드 변경 */
 export async function setSimMode(server: SimServer, body: SimModeRequest): Promise<SimModeResponse> {
-  const res = await simApi.post<SimModeResponse>(simUrl(server, '/sim/mode'), body)
+  const res = await simApi.post<SimModeResponse>(simUrl(server, '/mode'), body)
   return res.data
 }
 
@@ -105,13 +105,13 @@ export interface SimTransactionRequest {
 
 /** IF-SIM-003 시연용 카드 목록 */
 export async function getSimCards(): Promise<SimCard[]> {
-  const res = await simApi.get<{ items: SimCard[] }>(simUrl('card', '/sim/cards'))
+  const res = await simApi.get<{ items: SimCard[] }>(simUrl('card', '/cards'))
   return res.data.items
 }
 
 /** IF-SIM-004 최근 승인 중 취소되지 않은 것 */
 export async function getSimRecentApprovals(cardRefNo?: string, limit = 20): Promise<SimCardTransaction[]> {
-  const res = await simApi.get<{ items: SimCardTransaction[] }>(simUrl('card', '/sim/transactions'), {
+  const res = await simApi.get<{ items: SimCardTransaction[] }>(simUrl('card', '/transactions'), {
     params: { cardRefNo, limit },
   })
   return res.data.items
@@ -119,7 +119,7 @@ export async function getSimRecentApprovals(cardRefNo?: string, limit = 20): Pro
 
 /** IF-SIM-002 카드 사용(승인)·취소 발생 */
 export async function createSimTransaction(body: SimTransactionRequest): Promise<SimCardTransaction> {
-  const res = await simApi.post<{ item: SimCardTransaction }>(simUrl('card', '/sim/transactions'), body)
+  const res = await simApi.post<{ item: SimCardTransaction }>(simUrl('card', '/transactions'), body)
   return res.data.item
 }
 

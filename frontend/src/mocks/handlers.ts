@@ -546,14 +546,14 @@ export const handlers = [
   }),
 
   // ── 모의 서버 모드 (IF-SIM-001). 제어판이 바꾸고 가짜 마감·대사가 본다 ──
-  http.get('/sim/:server/sim/mode', ({ params }) => {
+  http.get('/sim/:server/mode', ({ params }) => {
     const server = String(params.server) as keyof typeof simModes
     const state = simModes[server]
     if (!state) return HttpResponse.json({ code: 'NOT_FOUND', message: '없는 모의 서버입니다.' }, { status: 404 })
     return HttpResponse.json({ server: server.toUpperCase(), ...state })
   }),
 
-  http.post('/sim/:server/sim/mode', async ({ request, params }) => {
+  http.post('/sim/:server/mode', async ({ request, params }) => {
     const server = String(params.server) as keyof typeof simModes
     if (!simModes[server]) return HttpResponse.json({ code: 'NOT_FOUND', message: '없는 모의 서버입니다.' }, { status: 404 })
     const body = (await request.json()) as Partial<(typeof simModes)['card']>
@@ -619,18 +619,18 @@ export const handlers = [
   }),
 
   // ── 모의 카드사 시연용 (IF-SIM-002~004) ──
-  http.get('/sim/card/sim/cards', async () => {
+  http.get('/sim/card/cards', async () => {
     await delay(150)
     return HttpResponse.json({ items: SIM_CARDS.map(({ ownerId: _o, ...c }) => c) })
   }),
 
-  http.get('/sim/card/sim/transactions', async ({ request }) => {
+  http.get('/sim/card/transactions', async ({ request }) => {
     await delay(150)
     const q = new URL(request.url).searchParams
     return HttpResponse.json({ items: recentApprovals(q.get('cardRefNo'), Math.min(Number(q.get('limit') ?? 20), 100)) })
   }),
 
-  http.post('/sim/card/sim/transactions', async ({ request }) => {
+  http.post('/sim/card/transactions', async ({ request }) => {
     await delay(250)
     const result = createSimTransaction((await request.json()) as Parameters<typeof createSimTransaction>[0])
     if (!result.ok) return HttpResponse.json({ code: result.code, message: result.message }, { status: result.status })
