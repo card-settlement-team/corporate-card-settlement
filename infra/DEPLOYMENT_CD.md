@@ -247,19 +247,12 @@ sudo -u deploy ./infra/scripts/deploy.sh --ref develop --dry-run
   - 시연 제어판 API: `frontend/src/api/sim.ts`가 `/sim/card/**`, `/sim/bank/**`, `/sim/erp/**` 경로 및 `v0.0.7` 필드(`server`, `mode`, `delayMillis`, `changedAt`, `cardCompanyCode`, `diffAmount`, `transferNo`) 사용 → PR #11 Nginx·모의 서버 계약과 완전 일치
   - 제어판 요청(`simApi`)에 JWT를 붙이지 않아 Nginx Basic Auth와 충돌 없음
 
-### 프론트엔드 `develop` 합류 시 필요한 Docker 통합 작업 (3건)
-1. **`frontend/Dockerfile` 추가**: `node:24-alpine` 멀티스테이지 빌드로 `VITE_USE_MOCK=false npm run build` 실행 후 정적 산출물(`/dist`) 생성
-2. **Nginx 정적 서빙 연결**: `infra/nginx/Dockerfile` 또는 `docker-compose.yml`에서 빌드된 `dist/`를 Nginx에 마운트/복사하고, `infra/nginx/default.conf.template`의 `location /`을 SPA 라우팅(`try_files $uri $uri/ /index.html;`)으로 교체
-3. **MSW 비활성화 확인**: 운영 빌드 시 `VITE_USE_MOCK=false`를 기본값으로 고정하여 `mockServiceWorker.js`가 프로덕션에서 등록되지 않도록 검증
-
-### 프론트엔드 합류 시 `deploy.sh` 확장 방법
-- **방식 A (권장 — Nginx 멀티스테이지 이미지에 `frontend/dist` 통합)**:
-  - Nginx 빌드 컨텍스트에서 `frontend`를 빌드해 `/usr/share/nginx/html`에 복사하면 `nginx` 단일 이미지에 포함되므로 `deploy.sh`의 `APP_IMAGES`/`APP_SERVICES` 변경이 필요 없습니다.
-  - 헬스체크만 `verify_healthchecks()`에서 `https://127.0.0.1/`의 HTTP 200 및 `index.html` 응답 확인을 추가하면 됩니다.
-- **방식 B (별도 `frontend` 컨테이너 운영)**:
-  1. `deploy.sh`의 `APP_IMAGES`에 `"${IMAGE_PREFIX}/frontend"` 추가
-  2. `deploy.sh`의 `APP_SERVICES`에 `"frontend"` 추가 (`nginx` 앞 순서 권장)
-  3. `verify_healthchecks()`에 `check_container_healthy "frontend"` 및 `check_upstream_via_nginx "http://frontend:80/"` 검증 추가
+### 프론트엔드 Docker 통합 반영 완료 (`feature/frontend-docker-integration`)
+별도 정적 서빙 컨테이너(`frontend`, `node:24-alpine` → `nginx:1.27-alpine`) 방식으로 통합 구성을 완료했습니다.
+1. **`frontend/Dockerfile` / `.dockerignore` / `nginx.conf`**: `VITE_USE_MOCK=false npm run build` 실행 및 `mockServiceWorker.js` 제거, SPA 라우팅(`try_files $uri $uri/ /index.html;`) 및 `/healthz` 구성
+2. **Docker Compose & Nginx 게이트웨이**: `docker-compose.yml`에 `frontend` 서비스 추가, `docker-compose.prod.yml`에서 호스트 포트 비노출(`!reset []`), `infra/nginx/default.conf.template`의 `location /`을 `FRONTEND_UPSTREAM`(`http://frontend:80`)으로 프록시, `/sim/card|bank/**`는 `proxy_set_header Authorization "";`로 Basic Auth 헤더 유출 차단
+3. **`infra/scripts/deploy.sh` 반영**: `APP_IMAGES`(`${IMAGE_PREFIX}/frontend`), `APP_SERVICES`(`frontend`), `verify_healthchecks()`(`http://frontend:80/healthz` 및 SPA `/login` 200 검증) 및 `:rollback` 자동 롤백 대상 포함
+4. **병합 의존성 순서**: PR #11(`feature/integration-infra`) → 프론트엔드 최신 PR(PR #12 / `fe-remaining-screens`) & PR #13(`feature/auth-login`, `V5__insert_initial_data.sql`) → `feature/deployment-cd` → `feature/frontend-docker-integration`
 
 ---
 
@@ -280,14 +273,23 @@ sudo -u deploy ./infra/scripts/deploy.sh --ref develop --dry-run
 
 ---
 
-## 7. 실제 운영 배포 전 팀원 협의 사항 체크리스트
+## 7. 시연용 초기 계정 및 기본 비밀번호 외부 배포 보안 대책
 
-- [ ] **PR #11 병합 순서 확정**: `feature/integration-infra`(PR #11) → `develop` 병합 후 `feature/deployment-cd` 병합
-- [ ] **운영 서버 및 도메인 확정**: 클라우드 벤더, 인스턴스 사양(권장 4 vCPU / 16 GB RAM), 도메인 DNS 및 TLS 인증서 발급 주체
-- [ ] **자동 배포 정책 합의**:
-  - `staging`: `develop` 푸시 시 자동 배포 vs 수동(`workflow_dispatch`) 유지
-  - `production`: `main` 병합/릴리스 태그 시 GitHub Environment 수동 승인 후 배포 여부
-- [ ] **GitHub Secrets / Environment 관리자 지정**: SSH 키 발급·회전(rotation) 담당자 및 `production` 승인자 지정
-- [ ] **프론트엔드 통합 방식 확정**: 단일 Nginx 컨테이너 멀티스테이지 통합 빌드 vs 별도 `frontend` 컨테이너 프록시
-- [ ] **DB 백업 및 모니터링 정책**: Oracle/PostgreSQL 일일 백업 스케줄(`cron`) 및 디스크 용량·헬스체크 알림(Slack/Discord 웹훅 등) 연동 여부
-- [ ] **시연 제어판(`/sim/**`) 운영 보안**: 발표/시연 기간 외 Basic Auth 비밀번호 관리 또는 IP 화이트리스트 적용 여부
+`V5__insert_initial_data.sql`에는 시연용 20개 계정과 공통 초기 비밀번호(`password1234`의 BCrypt 해시)가 포함되어 있습니다. 외부 인터넷에 노출되는 서버에 그대로 배포할 경우 계정 탈취 위험이 있으므로 다음 대책을 적용합니다.
+
+1. **시연/외부 공개 전 초기 비밀번호 교체**: 배포 직후 `admin`, `finance.lee`, `kim.manager` 등 주요 계정의 `password_hash`를 운영용 랜덤 BCrypt 해시로 교체합니다. (시연용 계정을 유지해야 하는 경우 발표 직전에만 활성화하고 종료 즉시 비활성화 또는 비밀번호 변경)
+2. **네트워크 접근 제한(권장)**: 외부 공개 시연 서버라도 불특정 다수 접근이 불필요하다면 클라우드 보안 그룹 또는 Nginx `allow <팀/시연장 IP>; deny all;` IP 화이트리스트를 적용합니다.
+3. **제어판(`/sim/**`) 이중 격리 유지**: `/sim/**`는 Nginx Basic Auth + `SIM_BASIC_AUTH_PASSWORD`(고강도 랜덤 값)로 보호하며, 시연 종료 후 즉시 비밀번호 회전 또는 접근 차단합니다.
+4. **시연 종료 후 서버 정리**: 발표·평가 종료 후에는 인스턴스를 중지하거나 DB 볼륨의 시연 데이터를 초기화해 기본 비밀번호 계정이 상시 노출되지 않도록 관리합니다.
+
+---
+
+## 8. 최종 통합 및 실제 서버 배포 체크리스트
+
+- [ ] **PR 순차 병합**: PR #11(`feature/integration-infra`) → PR #12(`feature/fe-claim-create`) / `fe-remaining-screens` & PR #13(`feature/auth-login`) → `feature/deployment-cd` → `feature/frontend-docker-integration`
+- [ ] **운영 서버 확보 및 초기 설정**: Ubuntu LTS(권장 4 vCPU / 16 GB RAM / 80 GB SSD), Docker `24.0+`, Compose `v2.24.4+`, `deploy` 계정, UFW(`22/80/443`), SSH 키 전용 로그인·Fail2ban
+- [ ] **도메인 및 TLS 인증서 구성**: DNS A 레코드 연결, Certbot 발급, 서버 전용 `docker-compose.override.yml` 마운트 및 자동 갱신 훅(`certbot renew --dry-run`)
+- [ ] **운영 `.env` 설정 (`chmod 600`)**: `JWT_SECRET`, Oracle/PostgreSQL 비밀번호, `SIM_BASIC_AUTH_PASSWORD`, `NGINX_SERVER_NAME` 교체 (`change_me_*` 0건 확인)
+- [ ] **GitHub Environment 및 Secrets 등록**: `staging`/`production` 환경 생성, `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_PATH`, 신뢰 경로 지문 검증을 마친 `DEPLOY_SSH_KNOWN_HOSTS` 등록
+- [ ] **최초 배포 드라이런 및 실배포**: GitHub Actions `deploy-cd`(`dry_run=true`) 확인 후 실배포 실행, 7개 컨테이너 헬스체크·로그인·SPA 새로고침·제어판 Basic Auth 확인
+- [ ] **초기 비밀번호 보안 조치 및 백업 스케줄 등록**: 시연 계정 비밀번호 교체/접근 제한 적용, Oracle/PostgreSQL 정기 백업 설정

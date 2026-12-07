@@ -17,6 +17,9 @@ services:
   backend:
     ports: !reset []
 
+  frontend:
+    ports: !reset []
+
   nginx:
     environment:
       NGINX_HTTPS_PORT: 443
