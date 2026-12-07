@@ -1,21 +1,33 @@
+import type { ReactNode } from 'react'
 import { createBrowserRouter } from 'react-router-dom'
 import { RequireAuth, RequireRole } from '../auth/guards'
 import { AppLayout } from '../layouts/AppLayout'
+import { SimulatorPage } from '../pages/admin/SimulatorPage'
+import { ApprovalsPage } from '../pages/approvals/ApprovalsPage'
+import { ClaimCreatePage } from '../pages/claims/ClaimCreatePage'
+import { ClosingPage } from '../pages/finance/ClosingPage'
+import { ReconciliationsPage } from '../pages/finance/ReconciliationsPage'
+import { TransfersPage } from '../pages/finance/TransfersPage'
 import { HomePage } from '../pages/HomePage'
 import { LoginPage } from '../pages/LoginPage'
 import { NotFoundPage } from '../pages/NotFoundPage'
 import { PlaceholderPage } from '../pages/PlaceholderPage'
 import { MENU_GROUPS } from './menu'
 
-// 화면을 하나씩 만들 때 PlaceholderPage를 실제 화면으로 바꾼다.
+// 다 만든 화면. 여기 없는 메뉴는 PlaceholderPage("준비 중")로 뜬다.
+const PAGES: Record<string, ReactNode> = {
+  '/my/claims/new': <ClaimCreatePage />,
+  '/approvals': <ApprovalsPage />,
+  '/finance/closings': <ClosingPage />,
+  '/finance/reconciliations': <ReconciliationsPage />,
+  '/finance/transfers': <TransfersPage />,
+  '/admin/simulator': <SimulatorPage />,
+}
+
 const pageRoutes = MENU_GROUPS.flatMap((group) =>
   group.pages.map((page) => ({
     path: page.path,
-    element: (
-      <RequireRole roles={group.roles}>
-        <PlaceholderPage page={page} />
-      </RequireRole>
-    ),
+    element: <RequireRole roles={group.roles}>{PAGES[page.path] ?? <PlaceholderPage page={page} />}</RequireRole>,
   })),
 )
 

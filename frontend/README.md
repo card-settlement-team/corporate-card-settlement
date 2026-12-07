@@ -41,11 +41,11 @@ npm run dev        # http://localhost:5173
 | 경로 | 보내는 곳 |
 |---|---|
 | `/api/**` | 메인 서버 `localhost:8080` |
-| `/sim/card/**` | 모의 카드사 `localhost:8081` (앞부분 `/sim/card`를 떼고) |
-| `/sim/bank/**` | 모의 은행 `localhost:8082` |
-| `/sim/erp/**` | 모의 ERP `localhost:8083` |
+| `/sim/card/X` | 모의 카드사 `localhost:8081/sim/X` (예: `/sim/card/mode` → `/sim/mode`) |
+| `/sim/bank/X` | 모의 은행 `localhost:8082/sim/X` |
+| `/sim/erp/X` | 모의 ERP `localhost:8083/sim/X` (배포 nginx는 아직 503 `ERP_NOT_ENABLED`) |
 
-`/sim/*`의 앞부분 처리 방식은 nginx 설정과 같아야 한다(한승희 확인 중, `src/api/sim.ts` TODO).
+nginx(`infra/nginx/default.conf.template`)와 같은 규칙이다. 배포 서버에서는 `/sim/**`에 기본 인증이 걸려 있다.
 
 ## 폴더
 
