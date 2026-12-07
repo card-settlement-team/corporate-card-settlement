@@ -96,7 +96,9 @@ class BankTransferReconTest extends TransferTestSupport {
         awaitStatus(transferNos.get(0), "DONE");
         awaitStatus(transferNos.get(1), "DONE");
 
-        mockMvc.perform(post("/api/reconciliations/bank-transfers").param("date", "2019-02-11"))
+        mockMvc.perform(post("/api/reconciliations/bank-transfers")
+                        .header("Authorization", financeBearer())
+                        .param("date", "2019-02-11"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reconType").value("BANK_TRANSFER"))
                 .andExpect(jsonPath("$.baseKey").value("2019-02-11"))
@@ -114,7 +116,9 @@ class BankTransferReconTest extends TransferTestSupport {
                 .andExpect(jsonPath("$.items[0].matched").value(true))
                 .andExpect(jsonPath("$.items[0].mismatchReason").doesNotExist());
 
-        mockMvc.perform(get("/api/reconciliations/bank-transfers").param("date", "2019-02-11"))
+        mockMvc.perform(get("/api/reconciliations/bank-transfers")
+                        .header("Authorization", financeBearer())
+                        .param("date", "2019-02-11"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.runNo").value(1))
                 .andExpect(jsonPath("$.items.length()").value(2))
@@ -130,7 +134,9 @@ class BankTransferReconTest extends TransferTestSupport {
         awaitStatus(transferNo, "DONE");
         BANK.amountDiff(transferNo, 1);
 
-        mockMvc.perform(post("/api/reconciliations/bank-transfers").param("date", "2019-03-11"))
+        mockMvc.perform(post("/api/reconciliations/bank-transfers")
+                        .header("Authorization", financeBearer())
+                        .param("date", "2019-03-11"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.matchCount").value(0))
                 .andExpect(jsonPath("$.mismatchCount").value(1))
@@ -169,7 +175,9 @@ class BankTransferReconTest extends TransferTestSupport {
         assertThat(second.runNo()).isEqualTo(2);
         assertThat(second.matchCount()).isEqualTo(1);
         // 수정 불가 테이블이라 1회차는 그대로 남고 회차로 골라 볼 수 있음
-        mockMvc.perform(get("/api/reconciliations/bank-transfers").param("date", "2019-04-11").param("runNo", "1"))
+        mockMvc.perform(get("/api/reconciliations/bank-transfers")
+                        .header("Authorization", financeBearer())
+                        .param("date", "2019-04-11").param("runNo", "1"))
                 .andExpect(jsonPath("$.runNo").value(1))
                 .andExpect(jsonPath("$.items[0].mismatchReason").value("STATUS_DIFF"));
         assertThat(BANK.processCount(transferNo)).isEqualTo(1);
@@ -250,16 +258,22 @@ class BankTransferReconTest extends TransferTestSupport {
         awaitStatus(transferNo, "DONE");
 
         BANK.listMode(ListMode.FAIL_500);
-        mockMvc.perform(post("/api/reconciliations/bank-transfers").param("date", "2019-08-12"))
+        mockMvc.perform(post("/api/reconciliations/bank-transfers")
+                        .header("Authorization", financeBearer())
+                        .param("date", "2019-08-12"))
                 .andExpect(status().isBadGateway())
                 .andExpect(jsonPath("$.code").value("EXTERNAL_CALL_FAILED"));
         BANK.listMode(ListMode.WRONG_DATE);
-        mockMvc.perform(post("/api/reconciliations/bank-transfers").param("date", "2019-08-12"))
+        mockMvc.perform(post("/api/reconciliations/bank-transfers")
+                        .header("Authorization", financeBearer())
+                        .param("date", "2019-08-12"))
                 .andExpect(status().isBadGateway())
                 .andExpect(jsonPath("$.code").value("EXTERNAL_CALL_FAILED"));
 
         assertThat(rowCount("20190812")).isZero();
-        mockMvc.perform(get("/api/reconciliations/bank-transfers").param("date", "2019-08-12"))
+        mockMvc.perform(get("/api/reconciliations/bank-transfers")
+                        .header("Authorization", financeBearer())
+                        .param("date", "2019-08-12"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("RECON_RESULT_NOT_FOUND"));
     }
@@ -269,7 +283,9 @@ class BankTransferReconTest extends TransferTestSupport {
     void invalidBankItemIsRejectedWithoutAccountInLog(CapturedOutput output) throws Exception {
         at("2019-10-10T10:00:00");
         BANK.addExternalTransfer("PT99991010000001", WITHDRAW_ACCOUNT_NO, new BigDecimal("1000.5"));
-        mockMvc.perform(post("/api/reconciliations/bank-transfers").param("date", "2019-10-10"))
+        mockMvc.perform(post("/api/reconciliations/bank-transfers")
+                        .header("Authorization", financeBearer())
+                        .param("date", "2019-10-10"))
                 .andExpect(status().isBadGateway())
                 .andExpect(jsonPath("$.code").value("EXTERNAL_CALL_FAILED"));
         assertThat(rowCount("20191010")).isZero();
@@ -278,7 +294,9 @@ class BankTransferReconTest extends TransferTestSupport {
         BANK.reset();
         BANK.clock(clock);
         BANK.addExternalTransfer("PT" + "9".repeat(29), WITHDRAW_ACCOUNT_NO, 1_000L);
-        mockMvc.perform(post("/api/reconciliations/bank-transfers").param("date", "2019-10-10"))
+        mockMvc.perform(post("/api/reconciliations/bank-transfers")
+                        .header("Authorization", financeBearer())
+                        .param("date", "2019-10-10"))
                 .andExpect(status().isBadGateway());
         assertThat(rowCount("20191010")).isZero();
         assertThat(output).contains("사유=이체번호 길이 초과");
@@ -302,12 +320,16 @@ class BankTransferReconTest extends TransferTestSupport {
     @DisplayName("날짜 형식이 틀리면 400, 이체도 은행 내역도 없는 날은 회차 없이 빈 결과")
     void invalidDateAndEmptyDay() throws Exception {
         at("2019-09-10T10:00:00");
-        mockMvc.perform(post("/api/reconciliations/bank-transfers").param("date", "2019-13-01"))
+        mockMvc.perform(post("/api/reconciliations/bank-transfers")
+                        .header("Authorization", financeBearer())
+                        .param("date", "2019-13-01"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
                 .andExpect(jsonPath("$.fieldErrors[0].field").value("date"));
 
-        mockMvc.perform(post("/api/reconciliations/bank-transfers").param("date", "2019-09-09"))
+        mockMvc.perform(post("/api/reconciliations/bank-transfers")
+                        .header("Authorization", financeBearer())
+                        .param("date", "2019-09-09"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.runNo").value(0))
                 .andExpect(jsonPath("$.items.length()").value(0));

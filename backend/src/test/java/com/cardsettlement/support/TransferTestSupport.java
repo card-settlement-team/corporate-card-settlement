@@ -16,6 +16,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
+import com.cardsettlement.auth.security.JwtTokenProvider;
+
 /**
  * 이체 테스트 공통. 모의 은행(FakeBankServer)을 네트워크 너머에 두고 메인 서버가 실제 HTTP로 부름.
  * 이체 테스트 클래스들이 같은 Spring 컨텍스트를 쓰도록 설정을 여기에만 둠.
@@ -31,6 +33,14 @@ public abstract class TransferTestSupport extends OracleTestSupport {
 
     @Autowired
     protected JdbcTemplate appJdbc;
+
+    @Autowired
+    protected JwtTokenProvider jwtTokenProvider;
+
+    protected String financeBearer() {
+        Long financeId = appJdbc.queryForObject("SELECT member_id FROM member WHERE login_id = 'finance.lee'", Long.class);
+        return "Bearer " + jwtTokenProvider.createToken(financeId);
+    }
 
     @DynamicPropertySource
     static void bankUrl(DynamicPropertyRegistry registry) {

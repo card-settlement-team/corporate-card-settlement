@@ -105,7 +105,8 @@ class TransferInquiryTest extends TransferTestSupport {
         assertThat(BANK.processCount(transferNo)).isEqualTo(1);
         assertThat(nextInquiryAt(transferNo)).isEqualTo(LocalDateTime.of(2026, 12, 8, 10, 0, 30));
         assertThat(histories(transferNo)).last().isEqualTo("TIMEOUT REQUESTED→PROCESSING null null null");
-        mockMvc.perform(get("/api/transfers").param("month", "2020-01"))
+        mockMvc.perform(get("/api/transfers").param("month", "2020-01")
+                        .header("Authorization", financeBearer()))
                 .andExpect(jsonPath("$.items[0].status").value("PROCESSING"))
                 .andExpect(jsonPath("$.items[0].nextInquiryAt").value("2026-12-08T10:00:30+09:00"))
                 .andExpect(jsonPath("$.processingCount").value(1));
@@ -123,7 +124,8 @@ class TransferInquiryTest extends TransferTestSupport {
         assertThat(histories(transferNo)).last().isEqualTo("INQUIRY PROCESSING→DONE 1 200 0000");
         assertThat(BANK.processCount(transferNo)).isEqualTo(1);
         assertThat(BANK.postCount(transferNo)).isEqualTo(1);
-        mockMvc.perform(get("/api/transfers/{transferNo}", transferNo))
+        mockMvc.perform(get("/api/transfers/{transferNo}", transferNo)
+                        .header("Authorization", financeBearer()))
                 .andExpect(jsonPath("$.status").value("DONE"))
                 .andExpect(jsonPath("$.inquiryCount").value(1))
                 .andExpect(jsonPath("$.completedAt").value("2026-12-08T10:00:30+09:00"))
@@ -218,7 +220,8 @@ class TransferInquiryTest extends TransferTestSupport {
         assertThat(BANK.getCount(transferNo)).isEqualTo(5);
 
         BANK.inquiryMode(InquiryMode.NORMAL);
-        mockMvc.perform(post("/api/transfers/{transferNo}/inquiry", transferNo))
+        mockMvc.perform(post("/api/transfers/{transferNo}/inquiry", transferNo)
+                        .header("Authorization", financeBearer()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("DONE"))
                 .andExpect(jsonPath("$.inquiryCount").value(5));
@@ -247,7 +250,8 @@ class TransferInquiryTest extends TransferTestSupport {
         assertThat(row.get("BANK_RESULT_CODE")).isEqualTo("1001");
         assertThat(row.get("BANK_RESULT_MESSAGE")).isEqualTo("잔액 부족");
         assertThat(row.get("COMPLETED_AT")).isNotNull();
-        mockMvc.perform(post("/api/transfers/{transferNo}/inquiry", failed))
+        mockMvc.perform(post("/api/transfers/{transferNo}/inquiry", failed)
+                        .header("Authorization", financeBearer()))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("TRANSFER_NOT_INQUIRABLE"));
     }
@@ -334,7 +338,8 @@ class TransferInquiryTest extends TransferTestSupport {
         assertThat(inquiryCount(transferNo)).isZero();
         assertThat(histories(transferNo)).last()
                 .isEqualTo("MANUAL_INQUIRY PROCESSING→PROCESSING null 500 null");
-        mockMvc.perform(post("/api/transfers/{transferNo}/inquiry", "PT20990101999999"))
+        mockMvc.perform(post("/api/transfers/{transferNo}/inquiry", "PT20990101999999")
+                        .header("Authorization", financeBearer()))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("TRANSFER_NOT_FOUND"));
     }

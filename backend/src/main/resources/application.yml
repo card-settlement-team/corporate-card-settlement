@@ -44,3 +44,8 @@ transfer:
   # 회사 출금 계좌(테이블 정의서 '공유 기준 데이터'). 이체할 때 payment_transfer에 복사
   withdraw-bank-code: ${TRANSFER_WITHDRAW_BANK_CODE:999}
   withdraw-account-no: ${TRANSFER_WITHDRAW_ACCOUNT_NO:100-000-000001}
+
+jwt:
+  # 32바이트 이상 비밀키를 환경변수 JWT_SECRET으로 주입 (저장소·설정 파일에 하드코딩 금지)
+  secret: ${JWT_SECRET:}
+  expiration-seconds: 7200

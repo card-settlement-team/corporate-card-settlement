@@ -216,7 +216,8 @@ class TransferExecuteTest extends TransferTestSupport {
     void skipsZeroBill() throws Exception {
         fixture.confirmedMonth("202107", Map.of("C01", 12_345L, "C02", 0L));
 
-        mockMvc.perform(get("/api/transfers/preview").param("month", "2021-07"))
+        mockMvc.perform(get("/api/transfers/preview").param("month", "2021-07")
+                        .header("Authorization", financeBearer()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalAmount").value(12345))
                 .andExpect(jsonPath("$.items.length()").value(1))
@@ -242,7 +243,8 @@ class TransferExecuteTest extends TransferTestSupport {
     void queryApis() throws Exception {
         fixture.confirmedMonth("202108", Map.of("C01", 4_520_000L, "C02", 980_000L));
 
-        mockMvc.perform(get("/api/transfers/preview").param("month", "2021-08"))
+        mockMvc.perform(get("/api/transfers/preview").param("month", "2021-08")
+                        .header("Authorization", financeBearer()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.billingMonth").value("2021-08"))
                 .andExpect(jsonPath("$.totalAmount").value(5500000))
@@ -251,7 +253,8 @@ class TransferExecuteTest extends TransferTestSupport {
                 .andExpect(jsonPath("$.items[0].depositAccountNo").value("110-200-300001"))
                 .andExpect(jsonPath("$.items[0].depositHolderName").value("모의카드사A"))
                 .andExpect(jsonPath("$.items[0].transferNo").doesNotExist());
-        mockMvc.perform(get("/api/transfers").param("month", "2021-08"))
+        mockMvc.perform(get("/api/transfers").param("month", "2021-08")
+                        .header("Authorization", financeBearer()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(0))
                 .andExpect(jsonPath("$.processingCount").value(0));
@@ -261,10 +264,12 @@ class TransferExecuteTest extends TransferTestSupport {
         awaitStatus(c01, "DONE");
         awaitStatus(body.transfers().get(1).transferNo(), "DONE");
 
-        mockMvc.perform(get("/api/transfers/preview").param("month", "2021-08"))
+        mockMvc.perform(get("/api/transfers/preview").param("month", "2021-08")
+                        .header("Authorization", financeBearer()))
                 .andExpect(jsonPath("$.items[0].transferNo").value(c01))
                 .andExpect(jsonPath("$.items[0].transferStatus").value("DONE"));
-        mockMvc.perform(get("/api/transfers").param("month", "2021-08"))
+        mockMvc.perform(get("/api/transfers").param("month", "2021-08")
+                        .header("Authorization", financeBearer()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(2))
                 .andExpect(jsonPath("$.items[0].transferNo").value(c01))
@@ -272,7 +277,8 @@ class TransferExecuteTest extends TransferTestSupport {
                 .andExpect(jsonPath("$.items[0].status").value("DONE"))
                 .andExpect(jsonPath("$.items[0].requestedAt").value("2026-12-08T10:00:00+09:00"))
                 .andExpect(jsonPath("$.processingCount").value(0));
-        mockMvc.perform(get("/api/transfers/{transferNo}", c01))
+        mockMvc.perform(get("/api/transfers/{transferNo}", c01)
+                        .header("Authorization", financeBearer()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.amount").value(4520000))
                 .andExpect(jsonPath("$.bankResultCode").value("0000"))
@@ -281,13 +287,16 @@ class TransferExecuteTest extends TransferTestSupport {
                 .andExpect(jsonPath("$.history[2].eventType").value("RESPONSE"))
                 .andExpect(jsonPath("$.history[2].httpStatus").value(200));
 
-        mockMvc.perform(get("/api/transfers/{transferNo}", "PT20990101999999"))
+        mockMvc.perform(get("/api/transfers/{transferNo}", "PT20990101999999")
+                        .header("Authorization", financeBearer()))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("TRANSFER_NOT_FOUND"));
-        mockMvc.perform(get("/api/transfers/preview").param("month", "2021-09"))
+        mockMvc.perform(get("/api/transfers/preview").param("month", "2021-09")
+                        .header("Authorization", financeBearer()))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("CLOSING_NOT_CONFIRMED"));
-        mockMvc.perform(get("/api/transfers").param("month", "202108"))
+        mockMvc.perform(get("/api/transfers").param("month", "202108")
+                        .header("Authorization", financeBearer()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.fieldErrors[0].field").value("month"));
     }
