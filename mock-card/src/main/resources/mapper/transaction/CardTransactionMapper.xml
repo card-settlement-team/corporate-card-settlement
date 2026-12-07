@@ -139,6 +139,9 @@
         <if test="cardCompanyCode != null and cardCompanyCode != ''">
           AND t.card_company_code = #{cardCompanyCode}
         </if>
+        <if test="cardRefNo != null and cardRefNo != ''">
+          AND t.card_ref_no = #{cardRefNo}
+        </if>
         ORDER BY t.registered_at DESC, t.transaction_id DESC
         LIMIT #{limit}
     </select>

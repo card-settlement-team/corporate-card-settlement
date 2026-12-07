@@ -40,7 +40,8 @@ public class SimCardController {
     @GetMapping("/transactions")
     public SimRecentTransactionResponse getRecentTransactions(
             @RequestParam(required = false) String cardCompanyCode,
+            @RequestParam(required = false) String cardRefNo,
             @RequestParam(defaultValue = "20") int limit) {
-        return transactionService.getRecentUncanceledApprovals(cardCompanyCode, limit);
+        return transactionService.getRecentUncanceledApprovals(cardCompanyCode, cardRefNo, limit);
     }
 }

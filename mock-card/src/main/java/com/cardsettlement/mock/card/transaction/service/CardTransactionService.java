@@ -127,16 +127,18 @@ public class CardTransactionService {
     }
 
     /**
-     * IF-SIM-004: 제어판용 최근 미취소 승인 거래 조회.
+     * IF-SIM-004: 제어판용 최근 미취소 승인 거래 조회 (카드사·카드 관리번호 필터 지원).
      */
     @Transactional(readOnly = true)
-    public SimRecentTransactionResponse getRecentUncanceledApprovals(String cardCompanyCode, int limit) {
+    public SimRecentTransactionResponse getRecentUncanceledApprovals(String cardCompanyCode, String cardRefNo, int limit) {
         if (limit < 1 || limit > MAX_RECENT_LIMIT) {
             throw new CardApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST",
                     "limit은 1~100 범위여야 합니다.");
         }
-        String filter = (cardCompanyCode == null || cardCompanyCode.isBlank()) ? null : cardCompanyCode.trim();
-        List<SimRecentTransactionResponse.Item> items = mapper.findRecentUncanceledApprovals(filter, limit).stream()
+        String companyFilter = (cardCompanyCode == null || cardCompanyCode.isBlank()) ? null : cardCompanyCode.trim();
+        String cardRefFilter = (cardRefNo == null || cardRefNo.isBlank()) ? null : cardRefNo.trim();
+        List<SimRecentTransactionResponse.Item> items =
+                mapper.findRecentUncanceledApprovals(companyFilter, cardRefFilter, limit).stream()
                 .map(r -> new SimRecentTransactionResponse.Item(
                         r.cardCompanyCode(),
                         r.cardCompanyName(),

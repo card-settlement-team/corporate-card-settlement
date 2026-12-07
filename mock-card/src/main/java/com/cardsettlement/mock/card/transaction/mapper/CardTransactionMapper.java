@@ -30,6 +30,7 @@ public interface CardTransactionMapper {
                                                         @Param("to") OffsetDateTime to);
 
     List<RecentApprovalRow> findRecentUncanceledApprovals(@Param("cardCompanyCode") String cardCompanyCode,
+                                                          @Param("cardRefNo") String cardRefNo,
                                                           @Param("limit") int limit);
 
     int countByKey(@Param("cardCompanyCode") String cardCompanyCode,

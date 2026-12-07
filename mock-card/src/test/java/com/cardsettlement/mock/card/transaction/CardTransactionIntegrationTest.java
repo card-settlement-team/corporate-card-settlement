@@ -101,10 +101,17 @@ class CardTransactionIntegrationTest extends PostgresTestSupport {
         assertThat(billsAfterApproval.items().get(0).billTotalAmount()).isEqualByComparingTo("55000");
         assertThat(billsAfterApproval.items().get(0).billCount()).isEqualTo(1);
 
-        // 최근 미취소 승인 거래 조회
+        // 최근 미취소 승인 거래 조회 (cardRefNo 필터 포함)
         SimRecentTransactionResponse recent = restTemplate.getForObject("/sim/transactions", SimRecentTransactionResponse.class);
         assertThat(recent.items()).hasSize(1);
         assertThat(recent.items().get(0).approvalNo()).isEqualTo(approved.approvalNo());
+
+        SimRecentTransactionResponse byCard = restTemplate.getForObject(
+                "/sim/transactions?cardRefNo=C01-0000000001", SimRecentTransactionResponse.class);
+        SimRecentTransactionResponse byOtherCard = restTemplate.getForObject(
+                "/sim/transactions?cardRefNo=C01-0000000002", SimRecentTransactionResponse.class);
+        assertThat(byCard.items()).hasSize(1);
+        assertThat(byOtherCard.items()).isEmpty();
 
         // 전액 취소
         SimTransactionRequest cancelReq = new SimTransactionRequest(
