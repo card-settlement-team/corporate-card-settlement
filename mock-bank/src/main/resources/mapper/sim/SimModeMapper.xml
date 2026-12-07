@@ -4,7 +4,7 @@
 <mapper namespace="com.cardsettlement.mock.bank.sim.mapper.SimModeMapper">
 
     <select id="findCurrent" resultType="com.cardsettlement.mock.bank.sim.domain.SimModeRecord">
-        SELECT mode, delay_ms, updated_at
+        SELECT mode, delay_ms, diff_amount, target_transfer_no, updated_at
         FROM bank_sim_mode
         WHERE id = 1
     </select>
@@ -13,6 +13,8 @@
         UPDATE bank_sim_mode
         SET mode = #{mode},
             delay_ms = #{delayMs},
+            diff_amount = #{diffAmount},
+            target_transfer_no = #{targetTransferNo},
             updated_at = #{updatedAt}
         WHERE id = 1
     </update>

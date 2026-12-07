@@ -86,6 +86,29 @@
         WHERE transfer_no = #{transferNo}
     </select>
 
+    <select id="findByProcessedAtRange" resultType="com.cardsettlement.mock.bank.transfer.domain.BankTransferRecord">
+        SELECT transfer_id,
+               transfer_no,
+               idempotency_key,
+               request_hash,
+               withdraw_bank_code,
+               withdraw_account_no,
+               deposit_bank_code,
+               deposit_account_no,
+               deposit_holder_name,
+               amount,
+               memo,
+               status,
+               bank_transaction_no,
+               result_code,
+               result_message,
+               processed_at
+        FROM bank_transfer
+        WHERE processed_at &gt;= #{from}
+          AND processed_at &lt; #{to}
+        ORDER BY processed_at ASC, transfer_id ASC
+    </select>
+
     <select id="countByTransferNo" resultType="int">
         SELECT COUNT(*)
         FROM bank_transfer

@@ -1,5 +1,6 @@
 package com.cardsettlement.mock.bank.sim.mapper;
 
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 
 import org.apache.ibatis.annotations.Mapper;
@@ -14,5 +15,7 @@ public interface SimModeMapper {
 
     int updateCurrent(@Param("mode") String mode,
                       @Param("delayMs") int delayMs,
+                      @Param("diffAmount") BigDecimal diffAmount,
+                      @Param("targetTransferNo") String targetTransferNo,
                       @Param("updatedAt") OffsetDateTime updatedAt);
 }

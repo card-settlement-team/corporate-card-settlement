@@ -289,6 +289,52 @@ class BankTransferIntegrationTest extends PostgresTestSupport {
         assertThat(invalid.getBody().get("code")).isEqualTo("INVALID_REQUEST");
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void dailyTransfersAndBankRecordDiffModeKeepDbCleanAndConsistent() {
+        String t1 = "TRF-DAILY-001";
+        String t2 = "TRF-DAILY-002";
+        postTransfer(t1, sampleRequest(t1, new BigDecimal("500000")), null);
+        postTransfer(t2, sampleRequest(t2, new BigDecimal("300000")), null);
+
+        String todayKst = java.time.LocalDate.now(java.time.ZoneOffset.ofHours(9)).toString();
+        com.cardsettlement.mock.bank.transfer.dto.BankTransferPageResponse page = restTemplate.getForObject(
+                "/transfers?date={date}&page=1&size=100",
+                com.cardsettlement.mock.bank.transfer.dto.BankTransferPageResponse.class,
+                todayKst);
+        assertThat(page.date()).isEqualTo(todayKst);
+        assertThat(page.items().stream().map(BankTransferResponse::transferNo)).contains(t1, t2);
+
+        // 잘못된 날짜 형식 400
+        ResponseEntity<Map> badDate = restTemplate.getForEntity("/transfers?date=20261207", Map.class);
+        assertThat(badDate.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        // BANK_RECORD_DIFF 모드: t1만 +10,000원 차이로 응답 (반복 호출 시 누적 없음, IF-BANK-002/003 일치)
+        restTemplate.postForEntity("/sim/mode",
+                new SimModeRequest("BANK_RECORD_DIFF", 0, new BigDecimal("10000"), t1),
+                SimModeResponse.class);
+
+        for (int i = 0; i < 2; i++) {
+            BankTransferResponse inq1 = restTemplate.getForObject("/transfers/{no}", BankTransferResponse.class, t1);
+            BankTransferResponse inq2 = restTemplate.getForObject("/transfers/{no}", BankTransferResponse.class, t2);
+            assertThat(inq1.amount()).isEqualByComparingTo("510000");
+            assertThat(inq2.amount()).isEqualByComparingTo("300000");
+        }
+
+        com.cardsettlement.mock.bank.transfer.dto.BankTransferPageResponse diffPage = restTemplate.getForObject(
+                "/transfers?date={date}&page=1&size=100",
+                com.cardsettlement.mock.bank.transfer.dto.BankTransferPageResponse.class,
+                todayKst);
+        BankTransferResponse t1FromList = diffPage.items().stream()
+                .filter(item -> t1.equals(item.transferNo())).findFirst().orElseThrow();
+        assertThat(t1FromList.amount()).isEqualByComparingTo("510000");
+
+        // NORMAL 복귀 시 원본 금액(500,000) 즉시 복원
+        restTemplate.postForEntity("/sim/mode", new SimModeRequest("NORMAL", 0), SimModeResponse.class);
+        BankTransferResponse restored = restTemplate.getForObject("/transfers/{no}", BankTransferResponse.class, t1);
+        assertThat(restored.amount()).isEqualByComparingTo("500000");
+    }
+
     private ResponseEntity<BankTransferResponse> postTransfer(String idempotencyKey,
                                                               BankTransferRequest request,
                                                               String traceId) {

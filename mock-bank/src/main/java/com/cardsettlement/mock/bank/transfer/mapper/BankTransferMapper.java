@@ -1,5 +1,8 @@
 package com.cardsettlement.mock.bank.transfer.mapper;
 
+import java.time.OffsetDateTime;
+import java.util.List;
+
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -15,6 +18,9 @@ public interface BankTransferMapper {
     BankTransferRecord findByIdempotencyKey(@Param("idempotencyKey") String idempotencyKey);
 
     BankTransferRecord findByTransferNo(@Param("transferNo") String transferNo);
+
+    List<BankTransferRecord> findByProcessedAtRange(@Param("from") OffsetDateTime from,
+                                                    @Param("to") OffsetDateTime to);
 
     int countByTransferNo(@Param("transferNo") String transferNo);
 }
