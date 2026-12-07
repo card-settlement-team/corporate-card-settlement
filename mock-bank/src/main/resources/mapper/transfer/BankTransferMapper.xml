@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cardsettlement.mock.bank.transfer.mapper.BankTransferMapper">
+
+    <select id="nextBankTransactionSeq" resultType="long">
+        SELECT nextval('seq_bank_tx_no')
+    </select>
+
+    <insert id="insertIgnoreConflict" parameterType="com.cardsettlement.mock.bank.transfer.domain.BankTransferRecord">
+        INSERT INTO bank_transfer (
+            transfer_no,
+            idempotency_key,
+            request_hash,
+            withdraw_bank_code,
+            withdraw_account_no,
+            deposit_bank_code,
+            deposit_account_no,
+            deposit_holder_name,
+            amount,
+            memo,
+            status,
+            bank_transaction_no,
+            result_code,
+            result_message,
+            processed_at
+        ) VALUES (
+            #{transferNo},
+            #{idempotencyKey},
+            #{requestHash},
+            #{withdrawBankCode},
+            #{withdrawAccountNo},
+            #{depositBankCode},
+            #{depositAccountNo},
+            #{depositHolderName},
+            #{amount},
+            #{memo},
+            #{status},
+            #{bankTransactionNo},
+            #{resultCode},
+            #{resultMessage},
+            #{processedAt}
+        )
+        ON CONFLICT DO NOTHING
+    </insert>
+
+    <select id="findByIdempotencyKey" resultType="com.cardsettlement.mock.bank.transfer.domain.BankTransferRecord">
+        SELECT transfer_id,
+               transfer_no,
+               idempotency_key,
+               request_hash,
+               withdraw_bank_code,
+               withdraw_account_no,
+               deposit_bank_code,
+               deposit_account_no,
+               deposit_holder_name,
+               amount,
+               memo,
+               status,
+               bank_transaction_no,
+               result_code,
+               result_message,
+               processed_at
+        FROM bank_transfer
+        WHERE idempotency_key = #{idempotencyKey}
+    </select>
+
+    <select id="findByTransferNo" resultType="com.cardsettlement.mock.bank.transfer.domain.BankTransferRecord">
+        SELECT transfer_id,
+               transfer_no,
+               idempotency_key,
+               request_hash,
+               withdraw_bank_code,
+               withdraw_account_no,
+               deposit_bank_code,
+               deposit_account_no,
+               deposit_holder_name,
+               amount,
+               memo,
+               status,
+               bank_transaction_no,
+               result_code,
+               result_message,
+               processed_at
+        FROM bank_transfer
+        WHERE transfer_no = #{transferNo}
+    </select>
+
+    <select id="findByProcessedAtRange" resultType="com.cardsettlement.mock.bank.transfer.domain.BankTransferRecord">
+        SELECT transfer_id,
+               transfer_no,
+               idempotency_key,
+               request_hash,
+               withdraw_bank_code,
+               withdraw_account_no,
+               deposit_bank_code,
+               deposit_account_no,
+               deposit_holder_name,
+               amount,
+               memo,
+               status,
+               bank_transaction_no,
+               result_code,
+               result_message,
+               processed_at
+        FROM bank_transfer
+        WHERE processed_at &gt;= #{from}
+          AND processed_at &lt; #{to}
+          AND withdraw_account_no = #{withdrawAccountNo}
+        ORDER BY processed_at ASC, transfer_id ASC
+    </select>
+
+    <select id="countByTransferNo" resultType="int">
+        SELECT COUNT(*)
+        FROM bank_transfer
+        WHERE transfer_no = #{transferNo}
+    </select>
+
+</mapper>

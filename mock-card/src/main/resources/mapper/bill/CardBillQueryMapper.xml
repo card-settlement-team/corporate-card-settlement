@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cardsettlement.mock.card.bill.mapper.CardBillQueryMapper">
+
+    <select id="findTransactionsInRange" resultType="com.cardsettlement.mock.card.bill.domain.BillTransactionRow">
+        SELECT card_company_code,
+               approval_no,
+               transaction_type,
+               transacted_at,
+               total_amount
+        FROM mock_card_transaction
+        WHERE transacted_at &gt;= #{from}
+          AND transacted_at &lt; #{to}
+        <if test="cardCompanyCode != null and cardCompanyCode != ''">
+          AND card_company_code = #{cardCompanyCode}
+        </if>
+        ORDER BY card_company_code ASC, approval_no ASC, transaction_type ASC
+    </select>
+
+</mapper>

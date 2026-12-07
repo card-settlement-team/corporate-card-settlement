@@ -1,0 +1,32 @@
+server:
+  port: ${MOCK_ERP_PORT:8083}
+
+spring:
+  application:
+    name: mock-erp
+  datasource:
+    url: ${MOCK_ERP_DB_URL:jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${MOCK_ERP_DB:mock_erp}}
+    username: ${MOCK_ERP_DB_USER:mock_erp}
+    password: ${MOCK_ERP_DB_PASSWORD}
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+mybatis:
+  mapper-locations: classpath:mapper/**/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+    jdbc-type-for-null: 'NULL'
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: ${ACTUATOR_HEALTH_SHOW_DETAILS:never}
+
+logging:
+  pattern:
+    level: "%5p [%X{traceId:-}]"

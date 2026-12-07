@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cardsettlement.mock.card.transaction.mapper.CardTransactionMapper">
+
+    <select id="nextApprovalSeq" resultType="long">
+        SELECT nextval('seq_card_approval_no')
+    </select>
+
+    <select id="findActiveCard" resultType="com.cardsettlement.mock.card.transaction.domain.CardRecord">
+        SELECT c.card_id,
+               c.card_company_code,
+               cc.card_company_name,
+               c.card_ref_no,
+               c.card_no_last4,
+               c.holder_name,
+               c.use_yn
+        FROM mock_card c
+        JOIN card_company cc ON cc.card_company_code = c.card_company_code
+        WHERE c.card_company_code = #{cardCompanyCode}
+          AND c.card_ref_no = #{cardRefNo}
+          AND c.use_yn = 'Y'
+    </select>
+
+    <select id="findActiveCardByRefNo" resultType="com.cardsettlement.mock.card.transaction.domain.CardRecord">
+        SELECT c.card_id,
+               c.card_company_code,
+               cc.card_company_name,
+               c.card_ref_no,
+               c.card_no_last4,
+               c.holder_name,
+               c.use_yn
+        FROM mock_card c
+        JOIN card_company cc ON cc.card_company_code = c.card_company_code
+        WHERE c.card_ref_no = #{cardRefNo}
+          AND c.use_yn = 'Y'
+    </select>
+
+    <select id="findCards" resultType="com.cardsettlement.mock.card.transaction.domain.CardRecord">
+        SELECT c.card_id,
+               c.card_company_code,
+               cc.card_company_name,
+               c.card_ref_no,
+               c.card_no_last4,
+               c.holder_name,
+               c.use_yn
+        FROM mock_card c
+        JOIN card_company cc ON cc.card_company_code = c.card_company_code
+        WHERE c.use_yn = 'Y'
+        <if test="cardCompanyCode != null and cardCompanyCode != ''">
+          AND c.card_company_code = #{cardCompanyCode}
+        </if>
+        ORDER BY c.card_company_code ASC, c.card_ref_no ASC
+    </select>
+
+    <insert id="insertIgnoreConflict" parameterType="com.cardsettlement.mock.card.transaction.domain.CardTransactionRecord">
+        INSERT INTO mock_card_transaction (
+            card_company_code,
+            approval_no,
+            transaction_type,
+            card_ref_no,
+            card_no_last4,
+            transacted_at,
+            total_amount,
+            supply_amount,
+            vat_amount,
+            merchant_name,
+            merchant_business_no,
+            registered_at
+        ) VALUES (
+            #{cardCompanyCode},
+            #{approvalNo},
+            #{transactionType},
+            #{cardRefNo},
+            #{cardNoLast4},
+            #{transactedAt},
+            #{totalAmount},
+            #{supplyAmount},
+            #{vatAmount},
+            #{merchantName},
+            #{merchantBusinessNo},
+            #{registeredAt}
+        )
+        ON CONFLICT (card_company_code, approval_no, transaction_type) DO NOTHING
+    </insert>
+
+    <select id="findByKey" resultType="com.cardsettlement.mock.card.transaction.domain.CardTransactionRecord">
+        SELECT transaction_id,
+               card_company_code,
+               approval_no,
+               transaction_type,
+               card_ref_no,
+               card_no_last4,
+               transacted_at,
+               total_amount,
+               supply_amount,
+               vat_amount,
+               merchant_name,
+               merchant_business_no,
+               registered_at
+        FROM mock_card_transaction
+        WHERE card_company_code = #{cardCompanyCode}
+          AND approval_no = #{approvalNo}
+          AND transaction_type = #{transactionType}
+    </select>
+
+    <select id="findByRegisteredAtRange" resultType="com.cardsettlement.mock.card.transaction.domain.CardTransactionRecord">
+        SELECT transaction_id,
+               card_company_code,
+               approval_no,
+               transaction_type,
+               card_ref_no,
+               card_no_last4,
+               transacted_at,
+               total_amount,
+               supply_amount,
+               vat_amount,
+               merchant_name,
+               merchant_business_no,
+               registered_at
+        FROM mock_card_transaction
+        WHERE registered_at &gt;= #{from}
+          AND registered_at &lt; #{to}
+        ORDER BY registered_at ASC, transaction_id ASC
+    </select>
+
+    <select id="findRecentUncanceledApprovals" resultType="com.cardsettlement.mock.card.transaction.domain.CardTransactionRecord">
+        SELECT t.transaction_id,
+               t.card_company_code,
+               t.approval_no,
+               t.transaction_type,
+               t.card_ref_no,
+               t.card_no_last4,
+               t.transacted_at,
+               t.total_amount,
+               t.supply_amount,
+               t.vat_amount,
+               t.merchant_name,
+               t.merchant_business_no,
+               t.registered_at
+        FROM mock_card_transaction t
+        WHERE t.transaction_type = 'APPROVAL'
+          AND NOT EXISTS (
+              SELECT 1
+              FROM mock_card_transaction x
+              WHERE x.card_company_code = t.card_company_code
+                AND x.approval_no = t.approval_no
+                AND x.transaction_type = 'CANCEL'
+          )
+        <if test="cardCompanyCode != null and cardCompanyCode != ''">
+          AND t.card_company_code = #{cardCompanyCode}
+        </if>
+        <if test="cardRefNo != null and cardRefNo != ''">
+          AND t.card_ref_no = #{cardRefNo}
+        </if>
+        ORDER BY t.transacted_at DESC, t.transaction_id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="countByKey" resultType="int">
+        SELECT COUNT(*)
+        FROM mock_card_transaction
+        WHERE card_company_code = #{cardCompanyCode}
+          AND approval_no = #{approvalNo}
+          AND transaction_type = #{transactionType}
+    </select>
+
+</mapper>

@@ -1,7 +1,29 @@
 services:
+  oracle-db:
+    image: gvenzl/oracle-free:23-slim-faststart
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${ORACLE_PORT:-1521}:1521"
+    environment:
+      ORACLE_PASSWORD: ${ORACLE_PASSWORD:?ORACLE_PASSWORD is required}
+      DB_OWNER_USER: ${DB_OWNER_USER:-CCS_OWNER}
+      DB_OWNER_PASSWORD: ${DB_OWNER_PASSWORD:?DB_OWNER_PASSWORD is required}
+      DB_APP_USER: ${DB_APP_USER:-CCS_APP}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:?DB_APP_PASSWORD is required}
+    volumes:
+      - oracle_data:/opt/oracle/oradata
+      - ./infra/oracle/init:/container-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "healthcheck.sh"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    networks:
+      - card-settlement-net
+
   postgres-db:
     image: postgres:16-alpine
-    container_name: card-settlement-mock-postgres
     restart: unless-stopped
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
@@ -30,7 +52,98 @@ services:
     networks:
       - card-settlement-net
 
+  mock-card:
+    build:
+      context: ./mock-card
+    image: card-settlement/mock-card:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MOCK_CARD_PORT:-8081}:8081"
+    environment:
+      MOCK_CARD_PORT: 8081
+      POSTGRES_HOST: postgres-db
+      POSTGRES_PORT: 5432
+      MOCK_CARD_DB: ${MOCK_CARD_DB:-mock_card}
+      MOCK_CARD_DB_USER: ${MOCK_CARD_DB_USER:-mock_card}
+      MOCK_CARD_DB_PASSWORD: ${MOCK_CARD_DB_PASSWORD:?MOCK_CARD_DB_PASSWORD is required}
+    depends_on:
+      postgres-db:
+        condition: service_healthy
+    networks:
+      - card-settlement-net
+
+  mock-bank:
+    build:
+      context: ./mock-bank
+    image: card-settlement/mock-bank:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MOCK_BANK_PORT:-8082}:8082"
+    environment:
+      MOCK_BANK_PORT: 8082
+      POSTGRES_HOST: postgres-db
+      POSTGRES_PORT: 5432
+      MOCK_BANK_DB: ${MOCK_BANK_DB:-mock_bank}
+      MOCK_BANK_DB_USER: ${MOCK_BANK_DB_USER:-mock_bank}
+      MOCK_BANK_DB_PASSWORD: ${MOCK_BANK_DB_PASSWORD:?MOCK_BANK_DB_PASSWORD is required}
+    depends_on:
+      postgres-db:
+        condition: service_healthy
+    networks:
+      - card-settlement-net
+
+  backend:
+    build:
+      context: ./backend
+    image: card-settlement/backend:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-8080}:8080"
+    environment:
+      DB_URL: jdbc:oracle:thin:@//oracle-db:1521/FREEPDB1
+      DB_APP_USER: ${DB_APP_USER:-CCS_APP}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:?DB_APP_PASSWORD is required}
+      DB_OWNER_USER: ${DB_OWNER_USER:-CCS_OWNER}
+      DB_OWNER_PASSWORD: ${DB_OWNER_PASSWORD:?DB_OWNER_PASSWORD is required}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      MOCK_CARD_URL: http://mock-card:8081
+      MOCK_BANK_URL: http://mock-bank:8082
+      MOCK_ERP_URL: http://mock-erp:8083
+      TRANSFER_WITHDRAW_BANK_CODE: ${TRANSFER_WITHDRAW_BANK_CODE:-999}
+      TRANSFER_WITHDRAW_ACCOUNT_NO: ${TRANSFER_WITHDRAW_ACCOUNT_NO:-100-000-000001}
+    depends_on:
+      oracle-db:
+        condition: service_healthy
+      mock-card:
+        condition: service_started
+      mock-bank:
+        condition: service_started
+    networks:
+      - card-settlement-net
+
+  nginx:
+    build:
+      context: ./infra/nginx
+    image: card-settlement/nginx:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${NGINX_HTTP_PORT:-18080}:80"
+      - "127.0.0.1:${NGINX_HTTPS_PORT:-18443}:443"
+    environment:
+      NGINX_SERVER_NAME: ${NGINX_SERVER_NAME:-localhost}
+      NGINX_HTTPS_PORT: ${NGINX_HTTPS_PORT:-18443}
+      BACKEND_UPSTREAM: ${BACKEND_UPSTREAM:-http://backend:8080}
+      SIM_BASIC_AUTH_USER: ${SIM_BASIC_AUTH_USER:?SIM_BASIC_AUTH_USER is required}
+      SIM_BASIC_AUTH_PASSWORD: ${SIM_BASIC_AUTH_PASSWORD:?SIM_BASIC_AUTH_PASSWORD is required}
+    depends_on:
+      - backend
+      - mock-card
+      - mock-bank
+    networks:
+      - card-settlement-net
+
 volumes:
+  oracle_data:
   mock_postgres_data:
 
 networks:
