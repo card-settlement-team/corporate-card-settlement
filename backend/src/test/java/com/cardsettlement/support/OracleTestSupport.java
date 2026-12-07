@@ -5,6 +5,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Duration;
 import java.time.Instant;
 
 import javax.sql.DataSource;
@@ -36,7 +37,8 @@ public abstract class OracleTestSupport {
     protected static final String APP_USER = "CCS_APP";
     protected static final String APP_PASSWORD = "ccs_app_test";
 
-    protected static final OracleContainer ORACLE = new OracleContainer("gvenzl/oracle-free:23-slim-faststart");
+    protected static final OracleContainer ORACLE = new OracleContainer("gvenzl/oracle-free:23-slim-faststart")
+            .withStartupTimeout(Duration.ofSeconds(180));
 
     static {
         ORACLE.start();
@@ -60,6 +62,7 @@ public abstract class OracleTestSupport {
         // 이체 재조회는 테스트가 시각을 옮겨 직접 부름. 주기 작업·기동 복구가 끼어들면 재조회 횟수가 흔들림
         registry.add("transfer.inquiry.schedule-enabled", () -> "false");
         registry.add("transfer.recover-on-startup", () -> "false");
+        registry.add("jwt.secret", () -> "test-only-jwt-secret-key-at-least-32-bytes-long");
     }
 
     protected static JdbcTemplate ownerJdbc() {
