@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cardsettlement.department.mapper.DepartmentMapper">
+
+    <select id="selectActiveDepartments" resultType="com.cardsettlement.department.dto.DepartmentListResponse$DepartmentItem">
+        /* DepartmentMapper.selectActiveDepartments */
+        SELECT department_code,
+               department_name,
+               parent_department_code
+          FROM department
+         WHERE use_yn = 'Y'
+         ORDER BY department_code
+    </select>
+</mapper>

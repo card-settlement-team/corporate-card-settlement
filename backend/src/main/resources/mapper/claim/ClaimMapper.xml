@@ -1,0 +1,371 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cardsettlement.claim.mapper.ClaimMapper">
+
+    <resultMap id="claimHeaderRow" type="com.cardsettlement.claim.domain.ClaimHeaderRow">
+        <constructor>
+            <arg column="claim_id" javaType="_long"/>
+            <arg column="writer_member_id" javaType="_long"/>
+            <arg column="writer_name" javaType="string"/>
+            <arg column="approver_member_id" javaType="java.lang.Long"/>
+            <arg column="approver_name" javaType="string"/>
+            <arg column="claim_status" javaType="string"/>
+            <arg column="journal_entry_id" javaType="java.lang.Long"/>
+            <arg column="entry_no" javaType="string"/>
+            <arg column="has_submit_history" javaType="_boolean"/>
+            <arg column="last_reject_reason" javaType="string"/>
+            <arg column="updated_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="claimItemRow" type="com.cardsettlement.claim.domain.ClaimItemRow">
+        <constructor>
+            <arg column="claim_item_id" javaType="_long"/>
+            <arg column="card_transaction_id" javaType="_long"/>
+            <arg column="transacted_at" javaType="java.time.LocalDateTime"/>
+            <arg column="merchant_name" javaType="string"/>
+            <arg column="total_amount" javaType="java.math.BigDecimal"/>
+            <arg column="account_code" javaType="string"/>
+            <arg column="account_name" javaType="string"/>
+            <arg column="purpose" javaType="string"/>
+            <arg column="canceled" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="claimAllocationRow" type="com.cardsettlement.claim.domain.ClaimAllocationRow">
+        <constructor>
+            <arg column="department_code" javaType="string"/>
+            <arg column="department_name" javaType="string"/>
+            <arg column="allocation_rate" javaType="_int"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="claimHistoryRow" type="com.cardsettlement.claim.domain.ClaimHistoryRow">
+        <constructor>
+            <arg column="action_type" javaType="string"/>
+            <arg column="actor_name" javaType="string"/>
+            <arg column="reason" javaType="string"/>
+            <arg column="acted_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="cardTxValidationRow" type="com.cardsettlement.claim.domain.CardTxValidationRow">
+        <constructor>
+            <arg column="card_transaction_id" javaType="_long"/>
+            <arg column="transaction_type" javaType="string"/>
+            <arg column="holder_member_id" javaType="_long"/>
+            <arg column="department_code" javaType="string"/>
+            <arg column="transacted_at" javaType="java.time.LocalDateTime"/>
+            <arg column="claimed_by_claim_id" javaType="java.lang.Long"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="approverRow" type="com.cardsettlement.claim.domain.ApproverRow">
+        <constructor>
+            <arg column="member_id" javaType="_long"/>
+            <arg column="member_name" javaType="string"/>
+            <arg column="position_name" javaType="string"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="myClaimSummaryRow" type="com.cardsettlement.claim.domain.MyClaimSummaryRow">
+        <constructor>
+            <arg column="claim_id" javaType="_long"/>
+            <arg column="claim_status" javaType="string"/>
+            <arg column="total_amount" javaType="java.math.BigDecimal"/>
+            <arg column="item_count" javaType="_int"/>
+            <arg column="approver_name" javaType="string"/>
+            <arg column="journal_entry_id" javaType="java.lang.Long"/>
+            <arg column="entry_no" javaType="string"/>
+            <arg column="has_submit_history" javaType="_boolean"/>
+            <arg column="last_reject_reason" javaType="string"/>
+            <arg column="updated_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <select id="nextClaimId" resultType="long">
+        /* ClaimMapper.nextClaimId */
+        SELECT seq_expense_claim.NEXTVAL FROM DUAL
+    </select>
+
+    <insert id="insertClaim">
+        /* ClaimMapper.insertClaim */
+        INSERT INTO expense_claim (
+               claim_id, writer_member_id, claim_status, idempotency_key, created_by, updated_by)
+        VALUES (
+               #{claimId}, #{writerMemberId}, 'DRAFT', #{idempotencyKey}, #{loginId}, #{loginId})
+    </insert>
+
+    <insert id="insertClaimItem">
+        /* ClaimMapper.insertClaimItem */
+        INSERT INTO expense_claim_item (
+               claim_item_id, claim_id, card_transaction_id, account_code, purpose, created_by, updated_by)
+        VALUES (
+               seq_expense_claim_item.NEXTVAL, #{claimId}, #{cardTransactionId}, #{accountCode}, #{purpose}, #{loginId}, #{loginId})
+    </insert>
+
+    <insert id="insertClaimAllocation">
+        /* ClaimMapper.insertClaimAllocation */
+        INSERT INTO expense_claim_allocation (
+               claim_allocation_id, claim_id, department_code, allocation_rate, created_by, updated_by)
+        VALUES (
+               seq_expense_claim_allocation.NEXTVAL, #{claimId}, #{departmentCode}, #{allocationRate}, #{loginId}, #{loginId})
+    </insert>
+
+    <select id="selectForUpdate" resultMap="claimHeaderRow">
+        /* ClaimMapper.selectForUpdate */
+        SELECT ec.claim_id,
+               ec.writer_member_id,
+               NULL AS writer_name,
+               ec.approver_member_id,
+               NULL AS approver_name,
+               ec.claim_status,
+               NULL AS journal_entry_id,
+               NULL AS entry_no,
+               0 AS has_submit_history,
+               NULL AS last_reject_reason,
+               ec.updated_at
+          FROM expense_claim ec
+         WHERE ec.claim_id = #{claimId}
+           FOR UPDATE
+    </select>
+
+    <select id="existsSubmitHistory" resultType="boolean">
+        /* ClaimMapper.existsSubmitHistory */
+        SELECT CASE WHEN EXISTS (SELECT 1
+                                   FROM approval_history
+                                  WHERE claim_id = #{claimId}
+                                    AND action_type = 'SUBMIT')
+                    THEN 1 ELSE 0 END
+          FROM DUAL
+    </select>
+
+    <select id="selectClaimHeader" resultMap="claimHeaderRow">
+        /* ClaimMapper.selectClaimHeader */
+        SELECT ec.claim_id,
+               ec.writer_member_id,
+               w.member_name AS writer_name,
+               ec.approver_member_id,
+               a.member_name AS approver_name,
+               ec.claim_status,
+               je.journal_entry_id,
+               je.entry_no,
+               CASE WHEN EXISTS (SELECT 1
+                                   FROM approval_history ah
+                                  WHERE ah.claim_id = ec.claim_id
+                                    AND ah.action_type = 'SUBMIT')
+                    THEN 1 ELSE 0 END AS has_submit_history,
+               (SELECT ah.reason
+                  FROM approval_history ah
+                 WHERE ah.claim_id = ec.claim_id
+                   AND ah.action_type = 'REJECT'
+                 ORDER BY ah.acted_at DESC, ah.approval_history_id DESC
+                 FETCH FIRST 1 ROWS ONLY) AS last_reject_reason,
+               ec.updated_at
+          FROM expense_claim ec
+          JOIN member w ON w.member_id = ec.writer_member_id
+          LEFT JOIN member a ON a.member_id = ec.approver_member_id
+          LEFT JOIN journal_entry je ON je.source_claim_id = ec.claim_id AND je.entry_type = 'NORMAL'
+         WHERE ec.claim_id = #{claimId}
+    </select>
+
+    <select id="selectClaimItems" resultMap="claimItemRow">
+        /* ClaimMapper.selectClaimItems */
+        SELECT eci.claim_item_id,
+               eci.card_transaction_id,
+               ct.transacted_at,
+               ct.merchant_name,
+               ct.total_amount,
+               eci.account_code,
+               ac.account_name,
+               eci.purpose,
+               CASE WHEN EXISTS (SELECT 1
+                                   FROM card_transaction cx
+                                  WHERE cx.card_company_code = ct.card_company_code
+                                    AND cx.approval_no = ct.approval_no
+                                    AND cx.transaction_type = 'CANCEL')
+                    THEN 1 ELSE 0 END AS canceled
+          FROM expense_claim_item eci
+          JOIN card_transaction ct ON ct.card_transaction_id = eci.card_transaction_id
+          LEFT JOIN account_code ac ON ac.account_code = eci.account_code
+         WHERE eci.claim_id = #{claimId}
+         ORDER BY eci.claim_item_id
+    </select>
+
+    <select id="selectClaimAllocations" resultMap="claimAllocationRow">
+        /* ClaimMapper.selectClaimAllocations */
+        SELECT eca.department_code,
+               d.department_name,
+               eca.allocation_rate
+          FROM expense_claim_allocation eca
+          JOIN department d ON d.department_code = eca.department_code
+         WHERE eca.claim_id = #{claimId}
+         ORDER BY eca.claim_allocation_id
+    </select>
+
+    <select id="selectClaimHistory" resultMap="claimHistoryRow">
+        /* ClaimMapper.selectClaimHistory */
+        SELECT ah.action_type,
+               m.member_name AS actor_name,
+               ah.reason,
+               ah.acted_at
+          FROM approval_history ah
+          JOIN member m ON m.member_id = ah.actor_member_id
+         WHERE ah.claim_id = #{claimId}
+         ORDER BY ah.acted_at, ah.approval_history_id
+    </select>
+
+    <delete id="deleteClaimItems">
+        /* ClaimMapper.deleteClaimItems */
+        DELETE FROM expense_claim_item
+         WHERE claim_id = #{claimId}
+    </delete>
+
+    <delete id="deleteClaimAllocations">
+        /* ClaimMapper.deleteClaimAllocations */
+        DELETE FROM expense_claim_allocation
+         WHERE claim_id = #{claimId}
+    </delete>
+
+    <delete id="deleteClaim">
+        /* ClaimMapper.deleteClaim */
+        DELETE FROM expense_claim
+         WHERE claim_id = #{claimId}
+    </delete>
+
+    <update id="updateClaimToDraft">
+        /* ClaimMapper.updateClaimToDraft */
+        UPDATE expense_claim
+           SET claim_status = 'DRAFT',
+               updated_at = SYSTIMESTAMP,
+               updated_by = #{loginId}
+         WHERE claim_id = #{claimId}
+    </update>
+
+    <update id="updateClaimToSubmitted">
+        /* ClaimMapper.updateClaimToSubmitted */
+        UPDATE expense_claim
+           SET claim_status = 'SUBMITTED',
+               approver_member_id = #{approverMemberId},
+               submitted_at = #{submittedAt},
+               updated_at = SYSTIMESTAMP,
+               updated_by = #{loginId}
+         WHERE claim_id = #{claimId}
+           AND claim_status = 'DRAFT'
+    </update>
+
+    <insert id="insertSubmitHistory">
+        /* ClaimMapper.insertSubmitHistory */
+        INSERT INTO approval_history (
+               approval_history_id, claim_id, action_type, actor_member_id, reason, acted_at, created_by)
+        VALUES (
+               seq_approval_history.NEXTVAL, #{claimId}, 'SUBMIT', #{actorMemberId}, NULL, #{actedAt}, #{loginId})
+    </insert>
+
+    <select id="selectCardTransactionsByIds" resultMap="cardTxValidationRow">
+        /* ClaimMapper.selectCardTransactionsByIds */
+        SELECT ct.card_transaction_id,
+               ct.transaction_type,
+               cc.holder_member_id,
+               cc.department_code,
+               ct.transacted_at,
+               eci.claim_id AS claimed_by_claim_id
+          FROM card_transaction ct
+          JOIN corporate_card cc ON cc.card_id = ct.card_id
+          LEFT JOIN expense_claim_item eci ON eci.card_transaction_id = ct.card_transaction_id
+         WHERE ct.card_transaction_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+    <select id="selectValidExpenseAccountCodes" resultType="string">
+        /* ClaimMapper.selectValidExpenseAccountCodes */
+        SELECT account_code
+          FROM account_code
+         WHERE account_type = 'EXPENSE'
+           AND use_yn = 'Y'
+           AND account_code IN
+        <foreach collection="codes" item="code" open="(" separator="," close=")">
+            #{code}
+        </foreach>
+    </select>
+
+    <select id="selectValidDepartmentCodes" resultType="string">
+        /* ClaimMapper.selectValidDepartmentCodes */
+        SELECT department_code
+          FROM department
+         WHERE use_yn = 'Y'
+           AND department_code IN
+        <foreach collection="codes" item="code" open="(" separator="," close=")">
+            #{code}
+        </foreach>
+    </select>
+
+    <!-- 작성자 부서장, 작성자가 부서장이면 상위 부서장. 본인은 제외, 활성(use_yn='Y') 사용자만 -->
+    <select id="selectExpectedApprover" resultMap="approverRow">
+        /* ClaimMapper.selectExpectedApprover */
+        SELECT appr.member_id,
+               appr.member_name,
+               appr.position_name
+          FROM member w
+          JOIN department d ON d.department_code = w.department_code
+          LEFT JOIN department pd ON pd.department_code = d.parent_department_code
+          JOIN member appr
+            ON appr.member_id = CASE
+                                    WHEN d.manager_member_id IS NOT NULL AND d.manager_member_id &lt;&gt; w.member_id
+                                        THEN d.manager_member_id
+                                    ELSE pd.manager_member_id
+                                END
+         WHERE w.member_id = #{writerMemberId}
+           AND appr.member_id &lt;&gt; w.member_id
+           AND appr.use_yn = 'Y'
+    </select>
+
+    <select id="countMyClaims" resultType="long">
+        /* ClaimMapper.countMyClaims */
+        SELECT COUNT(*)
+          FROM expense_claim ec
+         WHERE ec.writer_member_id = #{memberId}
+        <if test="status != null and status != ''">
+           AND ec.claim_status = #{status}
+        </if>
+    </select>
+
+    <select id="selectMyClaims" resultMap="myClaimSummaryRow">
+        /* ClaimMapper.selectMyClaims */
+        SELECT ec.claim_id,
+               ec.claim_status,
+               NVL((SELECT SUM(ct.total_amount)
+                      FROM expense_claim_item eci
+                      JOIN card_transaction ct ON ct.card_transaction_id = eci.card_transaction_id
+                     WHERE eci.claim_id = ec.claim_id), 0) AS total_amount,
+               (SELECT COUNT(*)
+                  FROM expense_claim_item eci
+                 WHERE eci.claim_id = ec.claim_id) AS item_count,
+               a.member_name AS approver_name,
+               je.journal_entry_id,
+               je.entry_no,
+               CASE WHEN EXISTS (SELECT 1
+                                   FROM approval_history ah
+                                  WHERE ah.claim_id = ec.claim_id
+                                    AND ah.action_type = 'SUBMIT')
+                    THEN 1 ELSE 0 END AS has_submit_history,
+               (SELECT ah.reason
+                  FROM approval_history ah
+                 WHERE ah.claim_id = ec.claim_id
+                   AND ah.action_type = 'REJECT'
+                 ORDER BY ah.acted_at DESC, ah.approval_history_id DESC
+                 FETCH FIRST 1 ROWS ONLY) AS last_reject_reason,
+               ec.updated_at
+          FROM expense_claim ec
+          LEFT JOIN member a ON a.member_id = ec.approver_member_id
+          LEFT JOIN journal_entry je ON je.source_claim_id = ec.claim_id AND je.entry_type = 'NORMAL'
+         WHERE ec.writer_member_id = #{memberId}
+        <if test="status != null and status != ''">
+           AND ec.claim_status = #{status}
+        </if>
+         ORDER BY ec.updated_at DESC, ec.claim_id DESC
+        OFFSET #{offset} ROWS FETCH NEXT #{size} ROWS ONLY
+    </select>
+</mapper>

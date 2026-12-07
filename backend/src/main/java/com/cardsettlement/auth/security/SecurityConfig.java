@@ -46,6 +46,15 @@ public class SecurityConfig {
                         ).hasRole("FINANCE")
                         .requestMatchers("/api/approvals/**").hasRole("APPROVER")
                         .requestMatchers(HttpMethod.POST, "/api/claims/*/approve", "/api/claims/*/reject").hasRole("APPROVER")
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/departments",
+                                "/api/card-transactions/my",
+                                "/api/claims/my",
+                                "/api/claims/approver-preview"
+                        ).hasRole("EMPLOYEE")
+                        .requestMatchers(HttpMethod.POST, "/api/claims", "/api/claims/*/submit").hasRole("EMPLOYEE")
+                        .requestMatchers(HttpMethod.PUT, "/api/claims/*").hasRole("EMPLOYEE")
+                        .requestMatchers(HttpMethod.DELETE, "/api/claims/*").hasRole("EMPLOYEE")
                         .anyRequest().authenticated())
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 

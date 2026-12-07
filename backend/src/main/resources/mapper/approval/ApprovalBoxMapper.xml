@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cardsettlement.approval.mapper.ApprovalBoxMapper">
+
+    <resultMap id="approvalBoxRow" type="com.cardsettlement.approval.domain.ApprovalBoxRow">
+        <constructor>
+            <arg column="claim_id" javaType="_long"/>
+            <arg column="writer_member_id" javaType="_long"/>
+            <arg column="writer_name" javaType="string"/>
+            <arg column="writer_department_name" javaType="string"/>
+            <arg column="total_amount" javaType="java.math.BigDecimal"/>
+            <arg column="item_count" javaType="_int"/>
+            <arg column="claim_status" javaType="string"/>
+            <arg column="first_merchant_name" javaType="string"/>
+            <arg column="first_purpose" javaType="string"/>
+            <arg column="submitted_at" javaType="java.time.LocalDateTime"/>
+            <arg column="decided_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="approvalBoxWhere">
+        <choose>
+            <when test="box == 'PENDING'">
+                WHERE ec.approver_member_id = #{memberId}
+                  AND ec.claim_status = 'SUBMITTED'
+            </when>
+            <otherwise>
+                WHERE EXISTS (SELECT 1
+                                FROM approval_history ah
+                               WHERE ah.claim_id = ec.claim_id
+                                 AND ah.actor_member_id = #{memberId}
+                                 AND ah.action_type IN ('APPROVE', 'REJECT'))
+            </otherwise>
+        </choose>
+    </sql>
+
+    <select id="countApprovalBox" resultType="long">
+        /* ApprovalBoxMapper.countApprovalBox */
+        SELECT COUNT(*)
+          FROM expense_claim ec
+        <include refid="approvalBoxWhere"/>
+    </select>
+
+    <select id="selectApprovalBox" resultMap="approvalBoxRow">
+        /* ApprovalBoxMapper.selectApprovalBox */
+        SELECT ec.claim_id,
+               ec.writer_member_id,
+               w.member_name AS writer_name,
+               d.department_name AS writer_department_name,
+               NVL((SELECT SUM(ct.total_amount)
+                      FROM expense_claim_item eci
+                      JOIN card_transaction ct ON ct.card_transaction_id = eci.card_transaction_id
+                     WHERE eci.claim_id = ec.claim_id), 0) AS total_amount,
+               (SELECT COUNT(*)
+                  FROM expense_claim_item eci
+                 WHERE eci.claim_id = ec.claim_id) AS item_count,
+               ec.claim_status,
+               (SELECT ct.merchant_name
+                  FROM expense_claim_item eci
+                  JOIN card_transaction ct ON ct.card_transaction_id = eci.card_transaction_id
+                 WHERE eci.claim_id = ec.claim_id
+                 ORDER BY eci.claim_item_id
+                 FETCH FIRST 1 ROWS ONLY) AS first_merchant_name,
+               (SELECT eci.purpose
+                  FROM expense_claim_item eci
+                 WHERE eci.claim_id = ec.claim_id
+                 ORDER BY eci.claim_item_id
+                 FETCH FIRST 1 ROWS ONLY) AS first_purpose,
+               ec.submitted_at,
+               ec.decided_at
+          FROM expense_claim ec
+          JOIN member w ON w.member_id = ec.writer_member_id
+          JOIN department d ON d.department_code = w.department_code
+        <include refid="approvalBoxWhere"/>
+        <choose>
+            <when test="box == 'PENDING'">
+         ORDER BY ec.submitted_at DESC, ec.claim_id DESC
+            </when>
+            <otherwise>
+         ORDER BY NVL(ec.decided_at, ec.updated_at) DESC, ec.claim_id DESC
+            </otherwise>
+        </choose>
+        OFFSET #{offset} ROWS FETCH NEXT #{size} ROWS ONLY
+    </select>
+</mapper>

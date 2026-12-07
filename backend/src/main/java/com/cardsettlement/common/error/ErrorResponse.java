@@ -14,7 +14,11 @@ public record ErrorResponse(
         String traceId) {
 
     public static ErrorResponse of(ErrorCode errorCode, List<FieldError> fieldErrors, String traceId) {
-        return new ErrorResponse(errorCode.name(), errorCode.getMessage(), fieldErrors, traceId);
+        return of(errorCode, errorCode.getMessage(), fieldErrors, traceId);
+    }
+
+    public static ErrorResponse of(ErrorCode errorCode, String message, List<FieldError> fieldErrors, String traceId) {
+        return new ErrorResponse(errorCode.name(), message, fieldErrors, traceId);
     }
 
     public record FieldError(String field, String message) {
