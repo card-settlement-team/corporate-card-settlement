@@ -18,6 +18,27 @@
         </constructor>
     </resultMap>
 
+    <resultMap id="departmentSummary" type="com.cardsettlement.closing.dto.AllocationResultResponse$DepartmentSummary">
+        <constructor>
+            <arg column="department_code" javaType="string"/>
+            <arg column="department_name" javaType="string"/>
+            <arg column="allocated_amount" javaType="java.math.BigDecimal"/>
+            <arg column="entry_count" javaType="_int"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="resultItem" type="com.cardsettlement.closing.dto.AllocationResultResponse$Item">
+        <constructor>
+            <arg column="journal_entry_id" javaType="_long"/>
+            <arg column="entry_no" javaType="string"/>
+            <arg column="department_code" javaType="string"/>
+            <arg column="base_amount" javaType="java.math.BigDecimal"/>
+            <arg column="allocation_rate" javaType="_int"/>
+            <arg column="allocated_amount" javaType="java.math.BigDecimal"/>
+            <arg column="remainder" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
     <!--
         전표 ID 순 키셋 페이징. 마감 시작 뒤에는 이 달 전표가 새로 생기지 않아(승인 409, 반대 분개 대기)
         시퀀스 캐시로 ID가 커밋 순서와 달라도 대상이 빠지지 않음
@@ -62,4 +83,47 @@
                seq_allocation_result.NEXTVAL, #{closingMonth}, #{journalEntryId}, #{departmentCode}, #{closingRunId},
                #{baseAmount}, #{allocationRate}, #{allocatedAmount}, #{remainderYn}, #{createdBy})
     </insert>
+
+    <!-- (마감월, 전표, 부서)가 UNIQUE라 부서별 행 수 = 그 부서에 배부된 전표 수 -->
+    <select id="selectDepartmentSummary" resultMap="departmentSummary">
+        /* AllocationMapper.selectDepartmentSummary */
+        SELECT ar.department_code,
+               d.department_name,
+               SUM(ar.allocated_amount) AS allocated_amount,
+               COUNT(*) AS entry_count
+          FROM allocation_result ar
+          JOIN department d ON d.department_code = ar.department_code
+         WHERE ar.closing_month = #{closingMonth}
+         GROUP BY ar.department_code, d.department_name
+         ORDER BY ar.department_code
+    </select>
+
+    <select id="countResults" resultType="long">
+        /* AllocationMapper.countResults */
+        SELECT COUNT(*)
+          FROM allocation_result
+         WHERE closing_month = #{closingMonth}
+        <if test="departmentCode != null">
+           AND department_code = #{departmentCode}
+        </if>
+    </select>
+
+    <select id="selectResults" resultMap="resultItem">
+        /* AllocationMapper.selectResults */
+        SELECT ar.journal_entry_id,
+               je.entry_no,
+               ar.department_code,
+               ar.base_amount,
+               ar.allocation_rate,
+               ar.allocated_amount,
+               CASE WHEN ar.remainder_yn = 'Y' THEN 1 ELSE 0 END AS remainder
+          FROM allocation_result ar
+          JOIN journal_entry je ON je.journal_entry_id = ar.journal_entry_id
+         WHERE ar.closing_month = #{closingMonth}
+        <if test="departmentCode != null">
+           AND ar.department_code = #{departmentCode}
+        </if>
+         ORDER BY ar.journal_entry_id, ar.department_code
+        OFFSET #{offset} ROWS FETCH NEXT #{limit} ROWS ONLY
+    </select>
 </mapper>
