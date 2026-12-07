@@ -42,9 +42,30 @@ dependencies {
 }
 
 tasks.named('test') {
-    useJUnitPlatform()
+    useJUnitPlatform {
+        // 10만 건 측정은 수 분 걸려 CI와 평소 test에서는 돌리지 않음
+        excludeTags 'performance'
+    }
     testLogging {
         events 'failed'
         exceptionFormat 'full'
+    }
+}
+
+tasks.register('performanceTest', Test) {
+    description = '마감 배치 처리 시간 측정. 마감월 건수 -Pperf.entries (기본 100000), 쌓아 둘 지난 달 수 -Pperf.other-months (기본 3)'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform {
+        includeTags 'performance'
+    }
+    systemProperty 'perf.entries', project.findProperty('perf.entries') ?: '100000'
+    systemProperty 'perf.other-months', project.findProperty('perf.other-months') ?: '3'
+    outputs.upToDateWhen { false }
+    testLogging {
+        events 'passed', 'failed'
+        exceptionFormat 'full'
+        showStandardStreams = true
     }
 }
