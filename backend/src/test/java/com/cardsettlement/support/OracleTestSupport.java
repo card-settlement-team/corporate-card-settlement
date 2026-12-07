@@ -57,6 +57,9 @@ public abstract class OracleTestSupport {
         registry.add("spring.flyway.url", ORACLE::getJdbcUrl);
         registry.add("spring.flyway.user", () -> OWNER_USER);
         registry.add("spring.flyway.password", () -> OWNER_PASSWORD);
+        // 캐시된 테스트 컨텍스트마다 풀이 10개씩 채워 두면 Oracle processes(200)가 차서 ORA-12516
+        registry.add("spring.datasource.hikari.minimum-idle", () -> "1");
+        registry.add("spring.datasource.hikari.idle-timeout", () -> "10000");
         // 5분 주기 수신이 테스트 중에 끼어들면 card_transaction 건수가 흔들림
         registry.add("card.collect.schedule-enabled", () -> "false");
         // 다른 테스트가 넣어 둔 CLOSING 행을 기동 때 재시작하면 그 테스트 데이터가 바뀜
