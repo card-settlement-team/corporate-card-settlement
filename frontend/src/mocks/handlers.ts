@@ -1,19 +1,34 @@
-import { http, HttpResponse, delay } from 'msw'
-import type { ErrorResponse, LoginRequest, LoginResponse } from '../api/types'
+import dayjs from 'dayjs'
+import { delay, http, HttpResponse } from 'msw'
+import type { ClaimRequest, FieldError, LoginRequest, LoginResponse, Page } from '../api/types'
 import { MOCK_PASSWORD, MOCK_USERS, homeSummaryFor, type MockUser } from './data'
+import {
+  ACCOUNT_CODES,
+  DEPARTMENTS,
+  addHistory,
+  allocationsWithNames,
+  approverFor,
+  cardTransactions,
+  claimedBy,
+  claims,
+  errorBody,
+  idemKey,
+  idempotency,
+  isCanceled,
+  newClaimId,
+  now,
+  toCardTransaction,
+  toClaimDetail,
+  type MockClaim,
+} from './db'
 
-// API 명세서의 예시 응답으로 만든 가짜 API.
+// API 명세서의 예시 응답·오류 코드대로 동작하는 가짜 API.
 // 화면을 하나 만들 때마다 그 화면이 쓰는 API를 여기에 더한다.
 
 const TOKEN_PREFIX = 'mock-token-'
 
-function traceId() {
-  return crypto.randomUUID().replaceAll('-', '').slice(0, 16)
-}
-
-function error(status: number, code: string, message: string) {
-  const body: ErrorResponse = { code, message, fieldErrors: null, traceId: traceId() }
-  return HttpResponse.json(body, { status })
+function error(status: number, code: string, message: string, fieldErrors: FieldError[] | null = null) {
+  return HttpResponse.json(errorBody(code, message, fieldErrors), { status })
 }
 
 /** Authorization 헤더로 가짜 사용자를 찾는다. 없으면 null → 401 */
@@ -27,6 +42,92 @@ function currentUser(request: Request): MockUser | null {
 
 const unauthorized = () => error(401, 'UNAUTHORIZED', '로그인이 필요합니다.')
 
+/**
+ * 멱등 처리(API 명세서 공통 규칙). 같은 키·같은 요청이면 처음 응답, 같은 키·다른 요청이면 409.
+ * 2xx만 저장하고 4xx·5xx는 저장하지 않는다(DEC-15).
+ */
+async function withIdempotency(
+  request: Request,
+  user: MockUser,
+  path: string,
+  bodyText: string,
+  handle: () => Promise<Response> | Response,
+): Promise<Response> {
+  const key = request.headers.get('Idempotency-Key')
+  if (!key) {
+    return error(400, 'INVALID_REQUEST', '입력값을 확인해 주세요.', [
+      { field: 'Idempotency-Key', message: '필수입니다.' },
+    ])
+  }
+  const recordKey = idemKey(user.id, path, key)
+  const saved = idempotency.get(recordKey)
+  if (saved) {
+    if (saved.requestHash !== bodyText) {
+      return error(409, 'IDEMPOTENCY_KEY_REUSED', '이미 다른 내용으로 처리된 요청입니다. 화면을 새로 열어 다시 시도해 주세요.')
+    }
+    return HttpResponse.json(saved.body as object, { status: saved.status, headers: { 'Idempotent-Replayed': 'true' } })
+  }
+  const res = await handle()
+  if (res.status >= 200 && res.status < 300) {
+    idempotency.set(recordKey, { requestHash: bodyText, status: res.status, body: await res.clone().json() })
+  }
+  return res
+}
+
+/** 결의 생성·수정 공통 검사. 통과하면 null */
+function validateClaimItems(user: MockUser, body: ClaimRequest, claimId: number | null): Response | null {
+  if (!body.items || body.items.length === 0) {
+    return error(400, 'INVALID_REQUEST', '입력값을 확인해 주세요.', [{ field: 'items', message: '1건 이상 담아 주세요.' }])
+  }
+  const months = new Set<string>()
+  for (const [i, item] of body.items.entries()) {
+    const tx = cardTransactions.find((t) => t.cardTransactionId === item.cardTransactionId)
+    if (!tx || tx.transactionType !== 'APPROVAL') {
+      return error(400, 'INVALID_REQUEST', '입력값을 확인해 주세요.', [
+        { field: `items[${i}].cardTransactionId`, message: '승인 내역만 담을 수 있습니다.' },
+      ])
+    }
+    if (tx.ownerId !== user.id) return error(403, 'NOT_CARD_OWNER', '본인 카드 내역만 결의할 수 있습니다.')
+    const owner = claimedBy.get(tx.cardTransactionId)
+    if (owner && owner !== claimId) {
+      return error(409, 'CARD_TRANSACTION_ALREADY_CLAIMED', '이미 다른 결의에 담긴 카드 내역입니다.')
+    }
+    months.add(dayjs(tx.transactedAt).format('YYYY-MM'))
+  }
+  if (months.size > 1) {
+    return error(409, 'CLAIM_SPANS_MONTHS', '서로 다른 달의 카드 내역이 담겨 있습니다. 달별로 나눠 결의해 주세요.')
+  }
+  return null
+}
+
+/** 요청 본문을 결의에 반영(항목·배부·합계) */
+function applyClaimBody(claim: MockClaim, user: MockUser, body: ClaimRequest) {
+  // 이전에 담았던 내역 풀기
+  for (const item of claim.items) claimedBy.delete(item.cardTransactionId)
+  claim.items = body.items.map((item, i) => {
+    const tx = cardTransactions.find((t) => t.cardTransactionId === item.cardTransactionId)!
+    claimedBy.set(tx.cardTransactionId, claim.claimId)
+    const account = ACCOUNT_CODES.find((a) => a.accountCode === item.accountCode)
+    return {
+      claimItemId: claim.claimId * 100 + i,
+      cardTransactionId: tx.cardTransactionId,
+      transactedAt: tx.transactedAt,
+      merchantName: tx.merchantName,
+      totalAmount: tx.totalAmount,
+      accountCode: account?.accountCode ?? null,
+      accountName: account?.accountName ?? null,
+      purpose: item.purpose?.trim() ? item.purpose.trim() : null,
+    }
+  })
+  claim.totalAmount = claim.items.reduce((sum, item) => sum + item.totalAmount, 0)
+  claim.allocations = allocationsWithNames(
+    body.allocations && body.allocations.length > 0
+      ? body.allocations
+      : [{ departmentCode: user.departmentCode, rate: 100 }],
+  )
+  claim.updatedAt = now()
+}
+
 export const handlers = [
   // API-AUTH-001 로그인
   http.post('/api/auth/login', async ({ request }) => {
@@ -37,11 +138,7 @@ export const handlers = [
       return error(401, 'LOGIN_FAILED', '아이디 또는 비밀번호가 올바르지 않습니다.')
     }
     const { loginId: _loginId, ...loginUser } = user
-    const res: LoginResponse = {
-      accessToken: `${TOKEN_PREFIX}${user.id}`,
-      expiresIn: 7200,
-      user: loginUser,
-    }
+    const res: LoginResponse = { accessToken: `${TOKEN_PREFIX}${user.id}`, expiresIn: 7200, user: loginUser }
     return HttpResponse.json(res)
   }),
 
@@ -50,6 +147,181 @@ export const handlers = [
     await delay(200)
     const user = currentUser(request)
     if (!user) return unauthorized()
-    return HttpResponse.json(homeSummaryFor(user))
+    const summary = homeSummaryFor(user)
+    const monthStart = dayjs().startOf('month')
+    const mine = cardTransactions.filter((t) => t.ownerId === user.id && dayjs(t.transactedAt).isAfter(monthStart))
+    summary.monthlyUsageAmount = mine
+      .filter((t) => t.transactionType === 'APPROVAL' && !isCanceled(t))
+      .reduce((sum, t) => sum + t.totalAmount, 0)
+    summary.unclaimedCount = cardTransactions.filter(
+      (t) => t.ownerId === user.id && t.transactionType === 'APPROVAL' && !isCanceled(t) && !claimedBy.has(t.cardTransactionId),
+    ).length
+    return HttpResponse.json(summary)
+  }),
+
+  // API-COM-001 계정과목
+  http.get('/api/account-codes', async ({ request }) => {
+    await delay(150)
+    if (!currentUser(request)) return unauthorized()
+    const type = new URL(request.url).searchParams.get('type') ?? 'EXPENSE'
+    return HttpResponse.json({ items: ACCOUNT_CODES.filter((a) => a.accountType === type) })
+  }),
+
+  // API-COM-002 부서 목록
+  http.get('/api/departments', async ({ request }) => {
+    await delay(150)
+    if (!currentUser(request)) return unauthorized()
+    return HttpResponse.json({
+      items: DEPARTMENTS.map(({ managerId: _m, ...d }) => d),
+    })
+  }),
+
+  // API-CARD-001 내 카드 사용 내역
+  http.get('/api/card-transactions/my', async ({ request }) => {
+    await delay(300)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    const params = new URL(request.url).searchParams
+    const from = dayjs(params.get('from'))
+    const to = dayjs(params.get('to')).endOf('day')
+    const claimedParam = params.get('claimed')
+    const page = Number(params.get('page') ?? 1)
+    const size = Math.min(Number(params.get('size') ?? 20), 100)
+
+    const rows = cardTransactions
+      .filter((t) => t.ownerId === user.id)
+      .filter((t) => !dayjs(t.transactedAt).isBefore(from) && !dayjs(t.transactedAt).isAfter(to))
+      .filter((t) =>
+        claimedParam === 'false'
+          ? t.transactionType === 'APPROVAL' && !claimedBy.has(t.cardTransactionId)
+          : true,
+      )
+      .sort((a, b) => b.transactedAt.localeCompare(a.transactedAt))
+      .map(toCardTransaction)
+
+    const res: Page<(typeof rows)[number]> = {
+      page,
+      size,
+      totalCount: rows.length,
+      items: rows.slice((page - 1) * size, page * size),
+    }
+    return HttpResponse.json(res)
+  }),
+
+  // API-CLM-007 예상 결재자 (/api/claims/:claimId보다 먼저)
+  http.get('/api/claims/approver-preview', async ({ request }) => {
+    await delay(150)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    return HttpResponse.json({ approver: approverFor(user) })
+  }),
+
+  // API-CLM-001 결의 임시 저장(생성)
+  http.post('/api/claims', async ({ request }) => {
+    await delay(400)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    const bodyText = await request.text()
+    return withIdempotency(request, user, '/api/claims', bodyText, () => {
+      const body = JSON.parse(bodyText) as ClaimRequest
+      const invalid = validateClaimItems(user, body, null)
+      if (invalid) return invalid
+      const claimId = newClaimId()
+      const claim: MockClaim = {
+        claimId,
+        claimStatus: 'DRAFT',
+        writerId: user.id,
+        approverId: null,
+        writer: { id: user.id, name: user.name },
+        approver: null,
+        totalAmount: 0,
+        items: [],
+        allocations: [],
+        journalEntryId: null,
+        entryNo: null,
+        deletable: true,
+        lastRejectReason: null,
+        history: [],
+        updatedAt: now(),
+      }
+      applyClaimBody(claim, user, body)
+      claims.set(claimId, claim)
+      return HttpResponse.json(toClaimDetail(claim, user.id), { status: 201 })
+    })
+  }),
+
+  // API-CLM-002 결의 수정
+  http.put('/api/claims/:claimId', async ({ request, params }) => {
+    await delay(300)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    const claim = claims.get(Number(params.claimId))
+    if (!claim) return error(404, 'CLAIM_NOT_FOUND', '결의를 찾을 수 없습니다.')
+    if (claim.writerId !== user.id) return error(403, 'NOT_CLAIM_WRITER', '본인이 작성한 결의만 수정할 수 있습니다.')
+    if (claim.claimStatus !== 'DRAFT' && claim.claimStatus !== 'REJECTED') {
+      return error(409, 'CLAIM_NOT_EDITABLE', '상신했거나 승인된 결의는 수정할 수 없습니다.')
+    }
+    const body = (await request.json()) as ClaimRequest
+    const invalid = validateClaimItems(user, body, claim.claimId)
+    if (invalid) return invalid
+    applyClaimBody(claim, user, body)
+    claim.claimStatus = 'DRAFT'
+    return HttpResponse.json(toClaimDetail(claim, user.id))
+  }),
+
+  // API-CLM-003 결의 상신
+  http.post('/api/claims/:claimId/submit', async ({ request, params }) => {
+    await delay(500)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    const claimId = Number(params.claimId)
+    return withIdempotency(request, user, `/api/claims/${claimId}/submit`, String(claimId), () => {
+      const claim = claims.get(claimId)
+      if (!claim) return error(404, 'CLAIM_NOT_FOUND', '결의를 찾을 수 없습니다.')
+      if (claim.writerId !== user.id) return error(403, 'NOT_CLAIM_WRITER', '본인이 작성한 결의만 수정할 수 있습니다.')
+      if (claim.claimStatus !== 'DRAFT') {
+        return error(409, 'CLAIM_NOT_SUBMITTABLE', '작성 중인 결의만 상신할 수 있습니다.')
+      }
+      const fieldErrors: FieldError[] = []
+      claim.items.forEach((item, i) => {
+        if (!item.accountCode) fieldErrors.push({ field: `items[${i}].accountCode`, message: '계정과목을 선택해 주세요.' })
+        if (!item.purpose) fieldErrors.push({ field: `items[${i}].purpose`, message: '용도를 입력해 주세요.' })
+      })
+      if (fieldErrors.length > 0) return error(400, 'INVALID_REQUEST', '입력값을 확인해 주세요.', fieldErrors)
+      const rateSum = claim.allocations.reduce((sum, a) => sum + a.rate, 0)
+      if (rateSum !== 100) {
+        return error(400, 'ALLOCATION_RATE_SUM_INVALID', '부서 배부 비율의 합계는 100이어야 합니다.')
+      }
+      const hasCanceled = claim.items.some((item) => {
+        const tx = cardTransactions.find((t) => t.cardTransactionId === item.cardTransactionId)
+        return tx ? isCanceled(tx) : false
+      })
+      if (hasCanceled) {
+        return error(409, 'CLAIM_HAS_CANCELED_TRANSACTION', '취소된 카드 내역이 담겨 있습니다. 반려 후 수정해 주세요.')
+      }
+      const approver = approverFor(user)
+      if (!approver) {
+        return error(409, 'APPROVER_NOT_FOUND', '결재할 부서장이 지정되어 있지 않습니다. 관리자에게 문의해 주세요.')
+      }
+      claim.claimStatus = 'SUBMITTED'
+      claim.approverId = approver.id
+      claim.approver = { id: approver.id, name: approver.name }
+      claim.updatedAt = now()
+      addHistory(claim, { actionType: 'SUBMIT', actorName: user.name, reason: null, actedAt: now() })
+      return HttpResponse.json(toClaimDetail(claim, user.id))
+    })
+  }),
+
+  // API-CLM-006 결의 상세
+  http.get('/api/claims/:claimId', async ({ request, params }) => {
+    await delay(200)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    const claim = claims.get(Number(params.claimId))
+    if (!claim) return error(404, 'CLAIM_NOT_FOUND', '결의를 찾을 수 없습니다.')
+    const allowed =
+      claim.writerId === user.id || claim.approverId === user.id || user.roles.includes('FINANCE')
+    if (!allowed) return error(403, 'FORBIDDEN', '이 기능을 사용할 권한이 없습니다.')
+    return HttpResponse.json(toClaimDetail(claim, user.id))
   }),
 ]
