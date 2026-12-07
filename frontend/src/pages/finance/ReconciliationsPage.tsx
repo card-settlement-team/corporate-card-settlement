@@ -4,7 +4,6 @@ import { Alert, App, Button, Card, Col, DatePicker, Empty, Flex, Row, Segmented,
 import type { TableProps } from 'antd'
 import dayjs, { type Dayjs } from 'dayjs'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { ApiError } from '../../api/client'
 import { getBankTransferRecon, getCardBillRecon, reconKeys, runBankTransferRecon } from '../../api/closings'
 import { homeKeys } from '../../api/home'
 import type { ReconItem, ReconResult } from '../../api/types'
@@ -14,7 +13,7 @@ import { Money } from '../../components/Money'
 import { PageHeader } from '../../components/PageHeader'
 import { StatusTag } from '../../components/StatusTag'
 import { MISMATCH_REASON, TRANSACTION_TYPE, TRANSFER_STATUS } from '../../lib/codes'
-import { errorMessage } from '../../lib/errors'
+import { errorMessage, isReconNotFound } from '../../lib/errors'
 import { formatDateTime, formatMonth } from '../../lib/format'
 
 // 대사 결과(기획서 6장, API-RCN-001·002·003)
@@ -26,9 +25,6 @@ type Tab = 'card' | 'bank'
 
 const resultTag = (matched: boolean) => (matched ? <Tag color="success">일치</Tag> : <Tag color="error">불일치</Tag>)
 
-function isNotFound(err: unknown) {
-  return err instanceof ApiError && (err.code === 'RECON_RESULT_NOT_FOUND' || err.status === 404)
-}
 
 export function ReconciliationsPage() {
   const [params, setParams] = useSearchParams()
@@ -196,7 +192,7 @@ function CardBillRecon() {
       {recon.isPending ? (
         <Skeleton active paragraph={{ rows: 6 }} />
       ) : recon.isError ? (
-        isNotFound(recon.error) ? (
+        isReconNotFound(recon.error) ? (
           <Card className="surface-card">
             <Empty
               image={<CalendarOutlined style={{ fontSize: 40, color: '#d1d5db' }} />}
@@ -345,7 +341,7 @@ function BankTransferRecon() {
       {recon.isPending ? (
         <Skeleton active paragraph={{ rows: 5 }} />
       ) : recon.isError ? (
-        isNotFound(recon.error) ? (
+        isReconNotFound(recon.error) ? (
           <Card className="surface-card">
             <Empty description={`${date}의 이체 대사 결과가 없어요. [이체 대사 실행]을 누르면 은행 기록과 맞춰 봐요.`} />
           </Card>

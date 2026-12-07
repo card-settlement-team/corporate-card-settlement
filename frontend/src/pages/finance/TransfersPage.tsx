@@ -221,12 +221,13 @@ export function TransfersPage() {
 // ── 이체 전: 미리보기 ───────────────────────────────
 
 function PreviewCard({ preview, onExecute }: { preview: TransferPreview; onExecute: () => void }) {
+  const empty = preview.items.length === 0
   return (
     <Card
       className="surface-card"
       title={`${formatMonth(preview.billingMonth)} 청구분 이체 예정`}
       extra={
-        <Button type="primary" size="large" icon={<SendOutlined />} onClick={onExecute}>
+        <Button type="primary" size="large" icon={<SendOutlined />} onClick={onExecute} disabled={empty}>
           이체 실행
         </Button>
       }
@@ -235,8 +236,8 @@ function PreviewCard({ preview, onExecute }: { preview: TransferPreview; onExecu
         type="info"
         showIcon
         style={{ marginBottom: 16 }}
-        title="마감이 확정됐어요. 카드사가 보낸 청구 총액만큼 이체해요."
-        description="금액은 화면이 아니라 서버가 확정 때 받은 청구 내역으로 다시 계산해요."
+        title={empty ? '마감은 확정됐지만 이 달에 카드사가 보낸 청구가 없어서 이체할 대금이 없어요.' : '마감이 확정됐어요. 카드사가 보낸 청구 총액만큼 이체해요.'}
+        description={empty ? undefined : '금액은 화면이 아니라 서버가 확정 때 받은 청구 내역으로 다시 계산해요.'}
       />
       <PreviewTable preview={preview} />
     </Card>
