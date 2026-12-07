@@ -33,6 +33,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import com.zaxxer.hikari.HikariDataSource;
 
 import com.cardsettlement.approval.service.ClaimApprovalService;
+import com.cardsettlement.auth.security.JwtTokenProvider;
 import com.cardsettlement.common.trace.TraceIdFilter;
 import com.cardsettlement.closing.dto.ClosingStatusResponse;
 import com.cardsettlement.closing.service.MonthlyClosingService;
@@ -84,6 +85,14 @@ class CardBillReconServiceTest extends OracleTestSupport {
 
     @Autowired
     DataSource dataSource;
+
+    @Autowired
+    JwtTokenProvider jwtTokenProvider;
+
+    private String financeBearer() {
+        Long financeId = appJdbc.queryForObject("SELECT member_id FROM member WHERE login_id = 'finance.lee'", Long.class);
+        return "Bearer " + jwtTokenProvider.createToken(financeId);
+    }
 
     @DynamicPropertySource
     static void cardCompanyUrl(DynamicPropertyRegistry registry) {
@@ -155,7 +164,8 @@ class CardBillReconServiceTest extends OracleTestSupport {
                 + "AND recon_level = 'DETAIL'", String.class, runId)).isEqualTo(wrongApprovalNo);
         assertThat(closingService.status(month).cardBillRecon()).isEqualTo(new ClosingStatusResponse.CardBillRecon(0, 1));
 
-        mockMvc.perform(get("/api/reconciliations/card-bills").param("month", month))
+        mockMvc.perform(get("/api/reconciliations/card-bills").param("month", month)
+                        .header("Authorization", financeBearer()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reconType").value("CARD_BILL"))
                 .andExpect(jsonPath("$.baseKey").value("2023-03"))
@@ -410,7 +420,8 @@ class CardBillReconServiceTest extends OracleTestSupport {
         approve(claim);
         CARD_COMPANY.wrongBill(fixture.approvalNo(claim.cardTransactionIds().get(0)), 1000);
 
-        String traceId = mockMvc.perform(post("/api/closings/{month}/runs", month))
+        String traceId = mockMvc.perform(post("/api/closings/{month}/runs", month)
+                        .header("Authorization", financeBearer()))
                 .andExpect(status().isAccepted())
                 .andReturn().getResponse().getHeader(TraceIdFilter.HEADER);
         long runId = OWNER_JDBC.queryForObject("SELECT MAX(closing_run_id) FROM closing_run WHERE closing_month = '202210'",
@@ -441,10 +452,12 @@ class CardBillReconServiceTest extends OracleTestSupport {
     @Test
     @DisplayName("대사 결과 조회: 대사하지 않은 달은 404 RECON_RESULT_NOT_FOUND, 마감월 형식이 틀리면 400")
     void reconResultNotFoundAndBadMonth() throws Exception {
-        mockMvc.perform(get("/api/reconciliations/card-bills").param("month", "2022-12"))
+        mockMvc.perform(get("/api/reconciliations/card-bills").param("month", "2022-12")
+                        .header("Authorization", financeBearer()))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("RECON_RESULT_NOT_FOUND"));
-        mockMvc.perform(get("/api/reconciliations/card-bills").param("month", "202212"))
+        mockMvc.perform(get("/api/reconciliations/card-bills").param("month", "202212")
+                        .header("Authorization", financeBearer()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
                 .andExpect(jsonPath("$.fieldErrors[0].field").value("month"));

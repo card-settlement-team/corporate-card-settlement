@@ -20,6 +20,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.oracle.OracleContainer;
 
 import com.cardsettlement.common.config.ClockConfig;
@@ -38,7 +39,10 @@ public abstract class OracleTestSupport {
     protected static final String APP_PASSWORD = "ccs_app_test";
 
     protected static final OracleContainer ORACLE = new OracleContainer("gvenzl/oracle-free:23-slim-faststart")
-            .withStartupTimeout(Duration.ofSeconds(180));
+            .withSharedMemorySize(1024L * 1024L * 1024L)
+            .withStartupTimeout(Duration.ofSeconds(360))
+            .waitingFor(Wait.forLogMessage(".*DATABASE IS READY TO USE!.*\\s", 1)
+                    .withStartupTimeout(Duration.ofSeconds(360)));
 
     static {
         ORACLE.start();
