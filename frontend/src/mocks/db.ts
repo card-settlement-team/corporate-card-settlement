@@ -91,7 +91,9 @@ function buildCardTransactions(): MockCardTransaction[] {
 
   for (const user of MOCK_USERS) {
     const last4 = String(1000 + user.id).slice(-4)
-    const add = (date: dayjs.Dayjs, [merchantName, totalAmount]: [string, number], type: 'APPROVAL' | 'CANCEL' = 'APPROVAL', approvalNo?: string) => {
+    const add = (at: dayjs.Dayjs, [merchantName, totalAmount]: [string, number], type: 'APPROVAL' | 'CANCEL' = 'APPROVAL', approvalNo?: string) => {
+      // 오늘 날짜에 시각이 지금보다 뒤면 지금보다 조금 앞으로 당긴다(아직 안 쓴 카드 내역이 보이지 않게)
+      const date = at.isAfter(dayjs()) ? dayjs().subtract(10 + rows.length, 'minute') : at
       const vatAmount = Math.floor(totalAmount / 11)
       const id = ++nextCardTxId
       rows.push({
@@ -213,7 +215,8 @@ export function errorBody(code: string, message: string, fieldErrors: ErrorRespo
 
 const KIM = MOCK_USERS.find((u) => u.loginId === 'kim.employee')!
 
-function seedTransaction(at: dayjs.Dayjs, merchantName: string, totalAmount: number, type: 'APPROVAL' | 'CANCEL' = 'APPROVAL', approvalNo?: string) {
+function seedTransaction(when: dayjs.Dayjs, merchantName: string, totalAmount: number, type: 'APPROVAL' | 'CANCEL' = 'APPROVAL', approvalNo?: string) {
+  const at = when.isAfter(dayjs()) ? dayjs().subtract(5, 'minute') : when
   const vatAmount = Math.floor(totalAmount / 11)
   const id = ++nextCardTxId
   const tx: MockCardTransaction = {
@@ -350,3 +353,135 @@ function seedApprovalBox() {
 }
 
 seedApprovalBox()
+
+// ── 모의 카드사 (제어판 IF-SIM-002~004, 즉시 수신 API-CARD-002) ──
+// 제어판에서 만든 거래는 먼저 카드사 쪽에만 생기고, '즉시 수신'(또는 5분 주기)으로 우리 쪽에 들어온다.
+
+export const SIM_CARDS = MOCK_USERS.map((u) => {
+  const company = u.roles.includes('FINANCE') ? 'C02' : 'C01'
+  return {
+    cardRefNo: `${company}-${String(u.id).padStart(10, '0')}`,
+    cardCompanyCode: company,
+    cardNoLast4: String(1000 + u.id).slice(-4),
+    holderName: u.name,
+    ownerId: u.id,
+  }
+})
+
+interface OutboxTx extends MockCardTransaction {
+  cardRefNo: string
+  cardCompanyCode: string
+  registeredAt: string
+}
+
+/** 카드사에만 있고 아직 우리가 받지 않은 거래 */
+const cardCompanyOutbox: OutboxTx[] = []
+
+function toSimItem(tx: MockCardTransaction, extra?: { cardRefNo?: string; cardCompanyCode?: string; registeredAt?: string }) {
+  const card = SIM_CARDS.find((c) => c.ownerId === tx.ownerId)
+  return {
+    cardCompanyCode: extra?.cardCompanyCode ?? card?.cardCompanyCode ?? 'C01',
+    approvalNo: tx.approvalNo,
+    transactionType: tx.transactionType,
+    cardRefNo: extra?.cardRefNo ?? card?.cardRefNo ?? '',
+    cardNoLast4: tx.cardNoLast4,
+    transactedAt: tx.transactedAt,
+    totalAmount: tx.totalAmount,
+    supplyAmount: tx.supplyAmount,
+    vatAmount: tx.vatAmount,
+    merchantName: tx.merchantName,
+    merchantBusinessNo: null,
+    registeredAt: extra?.registeredAt ?? tx.transactedAt,
+  }
+}
+
+export type SimTxResult = { ok: true; item: ReturnType<typeof toSimItem> } | { ok: false; status: number; code: string; message: string }
+
+export function createSimTransaction(body: {
+  cardRefNo?: string
+  transactionType?: 'APPROVAL' | 'CANCEL'
+  approvalNo?: string
+  totalAmount?: number
+  vatAmount?: number
+  merchantName?: string
+  transactedAt?: string
+}): SimTxResult {
+  const card = SIM_CARDS.find((c) => c.cardRefNo === body.cardRefNo)
+  if (!card) return { ok: false, status: 404, code: 'CARD_NOT_FOUND', message: '카드를 찾을 수 없습니다.' }
+  const owner = MOCK_USERS.find((u) => u.id === card.ownerId)!
+  const all = [...cardTransactions, ...cardCompanyOutbox]
+  let base: { totalAmount: number; vatAmount: number; merchantName: string; approvalNo: string }
+  if (body.transactionType === 'CANCEL') {
+    const original = all.find((t) => t.approvalNo === body.approvalNo && t.transactionType === 'APPROVAL' && t.ownerId === card.ownerId)
+    if (!original) return { ok: false, status: 400, code: 'INVALID_REQUEST', message: '취소할 원 승인 내역이 없습니다.' }
+    if (all.some((t) => t.approvalNo === original.approvalNo && t.transactionType === 'CANCEL')) {
+      return { ok: false, status: 400, code: 'INVALID_REQUEST', message: '이미 취소된 승인입니다.' }
+    }
+    base = { totalAmount: original.totalAmount, vatAmount: original.vatAmount, merchantName: original.merchantName, approvalNo: original.approvalNo }
+  } else {
+    if (!body.totalAmount || body.totalAmount <= 0) {
+      return { ok: false, status: 400, code: 'INVALID_REQUEST', message: '승인 금액을 입력해 주세요.' }
+    }
+    const vat = body.vatAmount ?? Math.floor(body.totalAmount / 11)
+    base = { totalAmount: body.totalAmount, vatAmount: vat, merchantName: body.merchantName || '시연 가맹점', approvalNo: '' }
+  }
+  const id = ++nextCardTxId
+  const nowAt = dayjs()
+  const tx: OutboxTx = {
+    cardTransactionId: id,
+    ownerId: card.ownerId,
+    cardNoLast4: card.cardNoLast4,
+    transactionType: body.transactionType ?? 'APPROVAL',
+    approvalNo: base.approvalNo || String(30012000 + id),
+    transactedAt: (body.transactedAt ? dayjs(body.transactedAt) : nowAt).format('YYYY-MM-DDTHH:mm:ssZ'),
+    merchantName: base.merchantName,
+    totalAmount: base.totalAmount,
+    supplyAmount: base.totalAmount - base.vatAmount,
+    vatAmount: base.vatAmount,
+    departmentCode: owner.departmentCode,
+    departmentName: owner.departmentName,
+    cardRefNo: card.cardRefNo,
+    cardCompanyCode: card.cardCompanyCode,
+    registeredAt: nowAt.format('YYYY-MM-DDTHH:mm:ssZ'),
+  }
+  cardCompanyOutbox.push(tx)
+  return { ok: true, item: toSimItem(tx, tx) }
+}
+
+/** 최근 승인 중 취소되지 않은 것(카드사 기준: 받은 것 + 아직 안 받은 것) */
+export function recentApprovals(cardRefNo: string | null, limit: number) {
+  const all = [...cardTransactions, ...cardCompanyOutbox]
+  const owners = cardRefNo ? SIM_CARDS.filter((c) => c.cardRefNo === cardRefNo).map((c) => c.ownerId) : null
+  return all
+    .filter((t) => t.transactionType === 'APPROVAL')
+    .filter((t) => !owners || owners.includes(t.ownerId))
+    .filter((t) => !all.some((c) => c.transactionType === 'CANCEL' && c.approvalNo === t.approvalNo))
+    .sort((a, b) => b.transactedAt.localeCompare(a.transactedAt))
+    .slice(0, limit)
+    .map((t) => toSimItem(t, 'cardRefNo' in t ? (t as OutboxTx) : undefined))
+}
+
+/**
+ * 즉시 수신. 카드사가 보낸 내역을 (카드사, 승인번호, 구분) 기준으로 한 번만 저장한다.
+ * duplicate면 카드사가 같은 내역을 두 번 넣어 보낸다(모의 모드 DUPLICATE).
+ */
+export function collectFromCardCompany(duplicate: boolean) {
+  const from = dayjs().subtract(5, 'minute')
+  const sent = duplicate ? [...cardCompanyOutbox, ...cardCompanyOutbox] : [...cardCompanyOutbox]
+  let saved = 0
+  for (const tx of sent) {
+    const exists = cardTransactions.some((t) => t.approvalNo === tx.approvalNo && t.transactionType === tx.transactionType)
+    if (exists) continue
+    const { cardRefNo: _r, cardCompanyCode: _c, registeredAt: _g, ...row } = tx
+    cardTransactions.push(row)
+    saved++
+  }
+  cardCompanyOutbox.length = 0
+  return {
+    requestedFrom: from.format('YYYY-MM-DDTHH:mm:ssZ'),
+    requestedTo: dayjs().format('YYYY-MM-DDTHH:mm:ssZ'),
+    receivedCount: sent.length,
+    savedCount: saved,
+    duplicateCount: sent.length - saved,
+  }
+}

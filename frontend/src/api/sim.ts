@@ -48,20 +48,83 @@ export async function setSimMode(server: SimServer, body: SimModeRequest): Promi
 }
 
 /** 서버별 모드(인터페이스 정의서 '모의 모드' 시트) */
-export const SIM_MODES: Record<SimServer, { mode: string; label: string }[]> = {
+export const SIM_MODES: Record<SimServer, { mode: string; label: string; description: string }[]> = {
   card: [
-    { mode: 'NORMAL', label: '정상' },
-    { mode: 'DUPLICATE', label: '같은 내역 중복 전달' },
-    { mode: 'WRONG_BILL', label: '청구액 틀리게' },
+    { mode: 'NORMAL', label: '정상', description: '카드 내역과 청구 내역을 그대로 보내요.' },
+    { mode: 'DUPLICATE', label: '같은 내역 중복 전달', description: '같은 내역을 한 응답에 두 번 넣어요. 우리 쪽은 1건만 저장해야 해요.' },
+    { mode: 'WRONG_BILL', label: '청구액 틀리게', description: '한 카드사의 거래 1건 청구 금액을 바꿔요. 월 마감 대사가 불일치를 잡아야 해요.' },
   ],
   bank: [
-    { mode: 'NORMAL', label: '정상' },
-    { mode: 'DELAY', label: '응답 지연' },
-    { mode: 'NO_RESPONSE', label: '무응답(처리는 됨)' },
-    { mode: 'BANK_RECORD_DIFF', label: '은행 기록 어긋나게' },
+    { mode: 'NORMAL', label: '정상', description: '이체를 처리하고 바로 응답해요.' },
+    { mode: 'DELAY', label: '응답 지연', description: '처리한 뒤 늦게 응답해요(기본 5초 > 응답 제한 3초).' },
+    { mode: 'NO_RESPONSE', label: '무응답(처리는 됨)', description: '이체는 처리하고 응답만 보내지 않아요. 우리 쪽은 실패가 아니라 처리 중이어야 해요.' },
+    { mode: 'BANK_RECORD_DIFF', label: '은행 기록 어긋나게', description: '일자별 이체 내역에서 금액을 1원 바꿔요. 이체 대사가 불일치를 잡아야 해요.' },
   ],
   erp: [
-    { mode: 'NORMAL', label: '정상' },
-    { mode: 'FAILURE', label: '일시 장애' },
+    { mode: 'NORMAL', label: '정상', description: '확정 전표를 받아요.' },
+    { mode: 'FAILURE', label: '일시 장애', description: '전표 전송에 503으로 응답해요. 아웃박스가 다시 보내야 해요(선택 기능).' },
   ],
+}
+
+// ── 시연용 카드·거래 (IF-SIM-002~004, 모의 카드사) ──
+
+/** IF-CARD-001 items[] 한 건과 같은 형식 */
+export interface SimCardTransaction {
+  cardCompanyCode: string
+  approvalNo: string
+  transactionType: 'APPROVAL' | 'CANCEL'
+  cardRefNo: string
+  cardNoLast4: string
+  transactedAt: string
+  totalAmount: number
+  supplyAmount: number
+  vatAmount: number
+  merchantName: string
+  merchantBusinessNo: string | null
+  registeredAt: string
+}
+
+export interface SimCard {
+  cardRefNo: string
+  cardCompanyCode: string
+  cardNoLast4: string
+  holderName: string
+}
+
+export interface SimTransactionRequest {
+  cardRefNo: string
+  transactionType: 'APPROVAL' | 'CANCEL'
+  /** CANCEL이면 원 승인번호 필수 */
+  approvalNo?: string
+  /** APPROVAL이면 필수 */
+  totalAmount?: number
+  vatAmount?: number
+  merchantName?: string
+  transactedAt?: string
+}
+
+/** IF-SIM-003 시연용 카드 목록 */
+export async function getSimCards(): Promise<SimCard[]> {
+  const res = await simApi.get<{ items: SimCard[] }>(simUrl('card', '/sim/cards'))
+  return res.data.items
+}
+
+/** IF-SIM-004 최근 승인 중 취소되지 않은 것 */
+export async function getSimRecentApprovals(cardRefNo?: string, limit = 20): Promise<SimCardTransaction[]> {
+  const res = await simApi.get<{ items: SimCardTransaction[] }>(simUrl('card', '/sim/transactions'), {
+    params: { cardRefNo, limit },
+  })
+  return res.data.items
+}
+
+/** IF-SIM-002 카드 사용(승인)·취소 발생 */
+export async function createSimTransaction(body: SimTransactionRequest): Promise<SimCardTransaction> {
+  const res = await simApi.post<{ item: SimCardTransaction }>(simUrl('card', '/sim/transactions'), body)
+  return res.data.item
+}
+
+export const simKeys = {
+  mode: (server: SimServer) => ['sim', 'mode', server] as const,
+  cards: ['sim', 'cards'] as const,
+  approvals: (cardRefNo?: string) => ['sim', 'approvals', cardRefNo ?? 'all'] as const,
 }

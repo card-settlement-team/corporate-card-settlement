@@ -19,12 +19,16 @@ import {
   cardTransactions,
   claimedBy,
   claims,
+  collectFromCardCompany,
+  createSimTransaction,
   errorBody,
   idemKey,
   idempotency,
   isCanceled,
   newClaimId,
   now,
+  recentApprovals,
+  SIM_CARDS,
   toCardTransaction,
   toClaimDetail,
   type MockClaim,
@@ -612,5 +616,33 @@ export const handlers = [
     const result = manualInquiry(String(params.transferNo))
     if (!result.ok) return error(result.status, result.code, result.message)
     return HttpResponse.json(result.transfer)
+  }),
+
+  // ── 모의 카드사 시연용 (IF-SIM-002~004) ──
+  http.get('/sim/card/sim/cards', async () => {
+    await delay(150)
+    return HttpResponse.json({ items: SIM_CARDS.map(({ ownerId: _o, ...c }) => c) })
+  }),
+
+  http.get('/sim/card/sim/transactions', async ({ request }) => {
+    await delay(150)
+    const q = new URL(request.url).searchParams
+    return HttpResponse.json({ items: recentApprovals(q.get('cardRefNo'), Math.min(Number(q.get('limit') ?? 20), 100)) })
+  }),
+
+  http.post('/sim/card/sim/transactions', async ({ request }) => {
+    await delay(250)
+    const result = createSimTransaction((await request.json()) as Parameters<typeof createSimTransaction>[0])
+    if (!result.ok) return HttpResponse.json({ code: result.code, message: result.message }, { status: result.status })
+    return HttpResponse.json({ item: result.item })
+  }),
+
+  // API-CARD-002 카드 내역 즉시 수신 (관리자)
+  http.post('/api/admin/card-transactions/collect', async ({ request }) => {
+    await delay(500)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('ADMIN')) return forbidden()
+    return HttpResponse.json(collectFromCardCompany(simModes.card.mode === 'DUPLICATE'))
   }),
 ]
