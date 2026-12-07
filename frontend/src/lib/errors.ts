@@ -1,0 +1,29 @@
+import { ApiError } from '../api/client'
+
+/** 화면에 보여 줄 문구. 서버 message를 그대로 쓴다. */
+export function errorMessage(err: unknown): string {
+  if (err instanceof ApiError) return err.message
+  if (err instanceof Error) return err.message
+  return '처리 중 오류가 발생했습니다.'
+}
+
+/**
+ * "items[0].purpose" → ['items', 0, 'purpose']
+ * antd Form.setFields의 name 경로와 같은 모양으로 바꾼다(DEC-17, 배열 0부터).
+ */
+export function fieldPath(field: string): (string | number)[] {
+  return field
+    .replace(/\[(\d+)\]/g, '.$1')
+    .split('.')
+    .filter(Boolean)
+    .map((part) => (/^\d+$/.test(part) ? Number(part) : part))
+}
+
+/** 400 fieldErrors를 antd Form에 붙인다. form.setFields(toFormFields(err)) */
+export function toFormFields(err: unknown) {
+  if (!(err instanceof ApiError)) return []
+  return err.fieldErrors.map((fe) => ({
+    name: fieldPath(fe.field),
+    errors: [fe.message],
+  }))
+}
