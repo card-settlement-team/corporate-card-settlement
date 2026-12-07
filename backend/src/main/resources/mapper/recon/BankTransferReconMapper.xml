@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cardsettlement.recon.mapper.BankTransferReconMapper">
+
+    <resultMap id="transferRecord" type="com.cardsettlement.recon.domain.TransferRecord">
+        <constructor>
+            <arg column="transfer_no" javaType="string"/>
+            <arg column="card_company_code" javaType="string"/>
+            <arg column="transfer_amount" javaType="java.math.BigDecimal"/>
+            <arg column="transfer_status" javaType="string"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="resultRow" type="com.cardsettlement.recon.domain.ReconResultRow">
+        <constructor>
+            <arg column="recon_type" javaType="string"/>
+            <arg column="base_key" javaType="string"/>
+            <arg column="run_no" javaType="_int"/>
+            <arg column="recon_level" javaType="string"/>
+            <arg column="card_company_code" javaType="string"/>
+            <arg column="card_company_name" javaType="string"/>
+            <arg column="approval_no" javaType="string"/>
+            <arg column="transaction_type" javaType="string"/>
+            <arg column="transfer_no" javaType="string"/>
+            <arg column="expected_amount" javaType="java.math.BigDecimal"/>
+            <arg column="actual_amount" javaType="java.math.BigDecimal"/>
+            <arg column="difference_amount" javaType="java.math.BigDecimal"/>
+            <arg column="expected_count" javaType="java.lang.Integer"/>
+            <arg column="actual_count" javaType="java.lang.Integer"/>
+            <arg column="expected_status" javaType="string"/>
+            <arg column="actual_status" javaType="string"/>
+            <arg column="matched" javaType="_boolean"/>
+            <arg column="mismatch_reason" javaType="string"/>
+            <arg column="reconciled_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <!-- 우리 쪽 기준은 처음 요청 시각. 재전송해도 requested_at은 바뀌지 않음. PENDING은 은행에 간 적 없어 빠짐 -->
+    <select id="selectRequestedBetween" resultMap="transferRecord">
+        /* BankTransferReconMapper.selectRequestedBetween */
+        SELECT transfer_no, card_company_code, transfer_amount, transfer_status
+          FROM payment_transfer
+         WHERE requested_at &gt;= #{from}
+           AND requested_at &lt; #{to}
+    </select>
+
+    <!-- 은행 처리일이 요청일과 다른 이체(자정 넘김, 다음 날 재전송)를 이체번호로 찾음 -->
+    <select id="selectByTransferNos" resultMap="transferRecord">
+        /* BankTransferReconMapper.selectByTransferNos */
+        SELECT transfer_no, card_company_code, transfer_amount, transfer_status
+          FROM payment_transfer
+         WHERE transfer_no IN
+        <foreach collection="transferNos" item="transferNo" open="(" separator="," close=")">
+               #{transferNo}
+        </foreach>
+    </select>
+
+    <!-- 저장끼리만 막음(조회는 막지 않음). 트랜잭션이 끝나면 풀림 -->
+    <update id="lockReconResult">
+        /* BankTransferReconMapper.lockReconResult */
+        LOCK TABLE recon_result IN SHARE ROW EXCLUSIVE MODE
+    </update>
+
+    <select id="selectLatestRunNo" resultType="java.lang.Integer">
+        /* BankTransferReconMapper.selectLatestRunNo */
+        SELECT MAX(run_no)
+          FROM recon_result
+         WHERE recon_type = 'BANK_TRANSFER'
+           AND base_key = #{baseKey}
+    </select>
+
+    <!-- 수정 불가 테이블. 락이 빠져도 uk_recon_result가 같은 회차, 같은 이체번호를 두 번 넣지 못하게 막음 -->
+    <insert id="insertResult">
+        /* BankTransferReconMapper.insertResult */
+        INSERT INTO recon_result (
+               recon_result_id, recon_type, base_key, run_no, recon_level, card_company_code, transfer_no,
+               expected_amount, actual_amount, difference_amount, expected_status, actual_status,
+               match_yn, mismatch_reason, reconciled_at, created_by)
+        VALUES (
+               seq_recon_result.NEXTVAL, 'BANK_TRANSFER', #{baseKey}, #{runNo}, 'DETAIL', #{item.cardCompanyCode},
+               #{item.transferNo}, #{item.expectedAmount}, #{item.actualAmount}, #{item.differenceAmount},
+               #{item.expectedStatus}, #{item.actualStatus}, #{item.matchYn}, #{item.mismatchReason},
+               #{reconciledAt}, #{createdBy})
+    </insert>
+
+    <select id="selectResults" resultMap="resultRow">
+        /* BankTransferReconMapper.selectResults */
+        SELECT rr.recon_type, rr.base_key, rr.run_no, rr.recon_level, rr.card_company_code, cc.card_company_name,
+               rr.approval_no, rr.transaction_type, rr.transfer_no, rr.expected_amount, rr.actual_amount,
+               rr.difference_amount, rr.expected_count, rr.actual_count, rr.expected_status, rr.actual_status,
+               CASE WHEN rr.match_yn = 'Y' THEN 1 ELSE 0 END AS matched,
+               rr.mismatch_reason, rr.reconciled_at
+          FROM recon_result rr
+          LEFT JOIN card_company cc ON cc.card_company_code = rr.card_company_code
+         WHERE rr.recon_type = 'BANK_TRANSFER'
+           AND rr.base_key = #{baseKey}
+           AND rr.run_no = #{runNo}
+         ORDER BY rr.transfer_no
+    </select>
+</mapper>

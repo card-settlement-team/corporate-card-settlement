@@ -67,6 +67,8 @@ public abstract class OracleTestSupport {
         registry.add("transfer.inquiry.schedule-enabled", () -> "false");
         registry.add("transfer.recover-on-startup", () -> "false");
         registry.add("jwt.secret", () -> "test-only-jwt-secret-key-at-least-32-bytes-long");
+        // 매일 09시 이체 대사가 테스트 중에 돌면 대사 회차가 흔들림
+        registry.add("recon.bank-transfer.schedule-enabled", () -> "false");
     }
 
     protected static JdbcTemplate ownerJdbc() {
