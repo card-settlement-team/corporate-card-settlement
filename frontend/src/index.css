@@ -1,0 +1,58 @@
+html,
+body,
+#root {
+  margin: 0;
+  min-height: 100%;
+}
+
+body {
+  font-family:
+    'Pretendard Variable',
+    Pretendard,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Malgun Gothic',
+    'Apple SD Gothic Neo',
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  background: #f4f6fb;
+  color: #111827;
+}
+
+/* 금액·건수는 자릿수가 세로로 맞게 */
+.num {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+/* 카드 공통 그림자 */
+.surface-card {
+  border: 1px solid #e9ecf3 !important;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+}
+
+.surface-card.clickable {
+  cursor: pointer;
+  transition:
+    box-shadow 0.15s ease,
+    transform 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.surface-card.clickable:hover {
+  border-color: #c7d2fe !important;
+  box-shadow: 0 6px 16px rgba(37, 71, 208, 0.1);
+  transform: translateY(-1px);
+}
+
+/* 왼쪽 메뉴 그룹 제목 간격 */
+.app-sider .ant-menu-item-group-title {
+  padding-top: 18px !important;
+  padding-bottom: 6px !important;
+  letter-spacing: 0.04em;
+}
+
+/* 대사 불일치 줄 */
+.row-mismatch > td {
+  background: #fef2f2 !important;
+}

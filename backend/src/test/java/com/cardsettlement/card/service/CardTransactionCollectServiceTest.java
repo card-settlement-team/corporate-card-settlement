@@ -32,6 +32,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.cardsettlement.approval.service.ClaimApprovalService;
+import com.cardsettlement.auth.security.JwtTokenProvider;
 import com.cardsettlement.card.dto.CollectResult;
 import com.cardsettlement.common.external.ExternalCallException;
 import com.cardsettlement.support.ApprovalFixture;
@@ -48,8 +49,9 @@ class CardTransactionCollectServiceTest extends OracleTestSupport {
     private static final FakeCardCompany CARD_COMPANY = FakeCardCompany.start();
     private static final ObjectMapper JSON = new ObjectMapper();
 
-    private static final long CARD_C01_7 = 910001L;
-    private static final long CARD_C02_1 = 910002L;
+    private static final long FALLBACK_CARD_C01_7 = 910001L;
+    private static final long FALLBACK_CARD_C02_1 = 910002L;
+    private long cardC01_7;
     // 2026-12-08 10:00 (한국 시각)
     private static final Instant NOW = Instant.parse("2026-12-08T01:00:00Z");
 
@@ -70,20 +72,29 @@ class CardTransactionCollectServiceTest extends OracleTestSupport {
     @Autowired
     ClaimApprovalService approvalService;
 
+    @Autowired
+    JwtTokenProvider jwtTokenProvider;
+
     @BeforeEach
     void setUp() {
         JdbcTemplate owner = ownerJdbc();
-        if (owner.queryForObject("SELECT COUNT(*) FROM corporate_card WHERE card_id = ?", Integer.class, CARD_C01_7) == 0) {
+        List<Long> existingC01 = owner.queryForList(
+                "SELECT card_id FROM corporate_card WHERE card_company_code = 'C01' AND card_ref_no = 'C01-0000000007'",
+                Long.class);
+        if (existingC01.isEmpty()) {
             owner.update("INSERT INTO department (department_code, department_name, created_by, updated_by) "
                     + "VALUES ('T910', '카드테스트부서', 'TEST', 'TEST')");
             owner.update("INSERT INTO member (member_id, login_id, password_hash, member_name, department_code, "
                     + "position_name, created_by, updated_by) VALUES (910001, 'card.tester', 'x', '김직원', 'T910', '사원', 'TEST', 'TEST')");
             owner.update("INSERT INTO corporate_card (card_id, card_company_code, card_ref_no, card_no_last4, holder_member_id, "
                     + "department_code, created_by, updated_by) VALUES (?, 'C01', 'C01-0000000007', '1007', 910001, 'T910', 'TEST', 'TEST')",
-                    CARD_C01_7);
+                    FALLBACK_CARD_C01_7);
             owner.update("INSERT INTO corporate_card (card_id, card_company_code, card_ref_no, card_no_last4, holder_member_id, "
                     + "department_code, created_by, updated_by) VALUES (?, 'C02', 'C02-0000000001', '2001', 910001, 'T910', 'TEST', 'TEST')",
-                    CARD_C02_1);
+                    FALLBACK_CARD_C02_1);
+            cardC01_7 = FALLBACK_CARD_C01_7;
+        } else {
+            cardC01_7 = existingC01.get(0);
         }
         owner.update("DELETE FROM card_transaction");
         CARD_COMPANY.reset();
@@ -102,7 +113,7 @@ class CardTransactionCollectServiceTest extends OracleTestSupport {
         assertThat(result.duplicateCount()).isZero();
         Map<String, Object> row = ownerJdbc().queryForMap(
                 "SELECT * FROM card_transaction WHERE approval_no = '30012345' AND transaction_type = 'APPROVAL'");
-        assertThat(((Number) row.get("CARD_ID")).longValue()).isEqualTo(CARD_C01_7);
+        assertThat(((Number) row.get("CARD_ID")).longValue()).isEqualTo(cardC01_7);
         assertThat((BigDecimal) row.get("TOTAL_AMOUNT")).isEqualByComparingTo("33000");
         assertThat((BigDecimal) row.get("SUPPLY_AMOUNT")).isEqualByComparingTo("30000");
         assertThat((BigDecimal) row.get("VAT_AMOUNT")).isEqualByComparingTo("3000");
@@ -180,7 +191,7 @@ class CardTransactionCollectServiceTest extends OracleTestSupport {
         ownerJdbc().update("INSERT INTO card_transaction (card_transaction_id, card_company_code, approval_no, transaction_type, "
                 + "card_id, transacted_at, total_amount, supply_amount, vat_amount, merchant_name, registered_at, received_at, created_by) "
                 + "VALUES (seq_card_transaction.NEXTVAL, 'C01', '30040000', 'APPROVAL', ?, TIMESTAMP '2026-11-20 10:00:00', "
-                + "11000, 10000, 1000, '가맹점', TIMESTAMP '2026-11-20 10:00:00', TIMESTAMP '2026-11-20 10:01:00', 'TEST')", CARD_C01_7);
+                + "11000, 10000, 1000, '가맹점', TIMESTAMP '2026-11-20 10:00:00', TIMESTAMP '2026-11-20 10:01:00', 'TEST')", cardC01_7);
 
         CollectResult result = collectService.collect("TEST");
 
@@ -230,9 +241,13 @@ class CardTransactionCollectServiceTest extends OracleTestSupport {
     @Test
     @DisplayName("관리자 즉시 수신 API는 조회 구간과 건수를 돌려주고, 카드사 호출이 실패하면 502 EXTERNAL_CALL_FAILED")
     void collectApi() throws Exception {
+        Long adminMemberId = ownerJdbc().queryForObject(
+                "SELECT member_id FROM member WHERE login_id = 'admin'", Long.class);
+        String adminToken = jwtTokenProvider.createToken(adminMemberId);
         replyItems(approval("30012345", "2026-12-08T09:00:00+09:00"), approval("30012345", "2026-12-08T09:00:00+09:00"));
 
-        mockMvc.perform(post("/api/admin/card-transactions/collect"))
+        mockMvc.perform(post("/api/admin/card-transactions/collect")
+                        .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.requestedFrom").value("2026-12-01T10:00:00+09:00"))
                 .andExpect(jsonPath("$.requestedTo").value("2026-12-08T10:00:00+09:00"))
@@ -241,7 +256,8 @@ class CardTransactionCollectServiceTest extends OracleTestSupport {
                 .andExpect(jsonPath("$.duplicateCount").value(1));
 
         CARD_COMPANY.reply(page -> new FakeCardCompany.Reply(503, "{\"code\":\"UNAVAILABLE\",\"message\":\"x\"}"));
-        mockMvc.perform(post("/api/admin/card-transactions/collect"))
+        mockMvc.perform(post("/api/admin/card-transactions/collect")
+                        .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isBadGateway())
                 .andExpect(jsonPath("$.code").value("EXTERNAL_CALL_FAILED"));
     }
