@@ -8,6 +8,15 @@
 - **기술 스택**: Java 17, Spring Boot 3.5.16, Gradle 8.14.3, MyBatis 3.0.5, Flyway, PostgreSQL 16
 - **전용 DB / 계정**: `mock_bank` / `mock_bank`
 
+## 구현 API
+
+| 인터페이스 ID | 메서드 / 경로 | 설명 |
+|---|---|---|
+| `IF-BANK-001` | `POST /transfers` | 이체 실행 (`Idempotency-Key` 멱등 보장, `transferNo` UNIQUE, 커밋 후 모드별 응답 제어) |
+| `IF-BANK-002` | `GET /transfers/{transferNo}` | 이체 상태 및 처리 금액 조회 (미존재 시 `404 TRANSFER_NOT_FOUND`) |
+| `IF-SIM-001` | `GET /sim/mode`, `POST /sim/mode` | 시뮬레이션 모드 조회·변경 (`NORMAL`, `DELAY`, `NO_RESPONSE`) |
+| Health | `GET /actuator/health` | 서버 및 DB 상태 확인 |
+
 ## 환경변수 (`.env.example` 기준)
 
 | 변수명 | 기본값 | 설명 |
@@ -26,35 +35,67 @@
 Gradle 8.14.3은 Java 17 환경에서 실행합니다. 기본 JDK가 다른 버전(예: Java 25)이라면 실행 시 `JAVA_HOME`을 Java 17로 지정하세요.
 
 ```bash
-# macOS (Homebrew openjdk@17 예시)
 export JAVA_HOME="/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home"
-# 또는 시스템 등록 JDK 17이 있는 경우
-# export JAVA_HOME=$(/usr/libexec/java_home -v 17)
 ```
 
 ## 빌드 및 테스트
 
 ```bash
 cd mock-bank
-./gradlew build
+./gradlew clean build --console=plain
 ```
 
-## 로컬 실행
+## Docker 이미지 빌드 및 실행 (백엔드 연동용)
 
-루트 디렉터리의 `.env`를 로드한 뒤 실행합니다:
+기존 PostgreSQL 컨테이너(`card-settlement-mock-postgres`, 네트워크 `corporate-card-settlement_card-settlement-net`)와 함께 실행하는 예시입니다.
 
 ```bash
+# 1. 이미지 빌드
+docker build -t card-settlement/mock-bank:local ./mock-bank
+
+# 2. 실행 (로컬 .env의 MOCK_BANK_DB_PASSWORD 사용)
 set -a && source .env && set +a
-cd mock-bank
-./gradlew bootRun
+docker run -d --rm \
+  --name card-settlement-mock-bank \
+  --network corporate-card-settlement_card-settlement-net \
+  -p 127.0.0.1:8082:8082 \
+  -e POSTGRES_HOST=card-settlement-mock-postgres \
+  -e POSTGRES_PORT=5432 \
+  -e MOCK_BANK_DB=mock_bank \
+  -e MOCK_BANK_DB_USER=mock_bank \
+  -e MOCK_BANK_DB_PASSWORD="$MOCK_BANK_DB_PASSWORD" \
+  card-settlement/mock-bank:local
 ```
 
-## 기본 동작 확인
+## API 호출 예시
 
 ```bash
-# Actuator Healthcheck (PostgreSQL 연결 포함)
-curl -i http://localhost:8082/actuator/health
+# 1. 이체 요청 (IF-BANK-001)
+curl -i -X POST http://localhost:8082/transfers \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: TRF-202612-C01-001" \
+  -H "X-Trace-Id: trace-demo-001" \
+  -d '{
+    "transferNo": "TRF-202612-C01-001",
+    "withdrawBankCode": "088",
+    "withdrawAccountNo": "110-123-456789",
+    "depositBankCode": "999",
+    "depositAccountNo": "110-200-300001",
+    "depositHolderName": "모의카드사A",
+    "amount": 4520000,
+    "memo": "법인카드 2026-12"
+  }'
 
-# X-Trace-Id 전달 확인
-curl -i -H "X-Trace-Id: demo-bank-001" http://localhost:8082/actuator/health
+# 2. 이체 상태 조회 (IF-BANK-002)
+curl -i http://localhost:8082/transfers/TRF-202612-C01-001
+
+# 3. 무응답 모드 전환 (IF-SIM-001, 기본 5000ms > 백엔드 3초 타임아웃)
+curl -i -X POST http://localhost:8082/sim/mode \
+  -H "Content-Type: application/json" \
+  -d '{"mode":"NO_RESPONSE","delayMs":5000}'
+
+# 4. 정상 모드 복구
+curl -i -X POST http://localhost:8082/sim/mode \
+  -H "Content-Type: application/json" \
+  -d '{"mode":"NORMAL"}'
 ```
