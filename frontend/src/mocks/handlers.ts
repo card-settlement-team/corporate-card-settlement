@@ -31,7 +31,18 @@ import {
 } from './db'
 import { allocationResult, cardBillRecon, closingState, homeClosingInfo, startClosing } from './closing'
 import { simModes } from './sim'
-import { bankRecon, bankReconMismatchTotal, runBankRecon, transfers } from './transfers'
+import {
+  advanceTransfers,
+  bankRecon,
+  bankReconMismatchTotal,
+  executeTransfers,
+  manualInquiry,
+  runBankRecon,
+  transferDetail,
+  transferList,
+  transferPreview,
+  transfers,
+} from './transfers'
 
 // API 명세서의 예시 응답·오류 코드대로 동작하는 가짜 API.
 // 화면을 하나 만들 때마다 그 화면이 쓰는 API를 여기에 더한다.
@@ -171,6 +182,7 @@ export const handlers = [
       ).length
     }
     if (summary.closingStatus !== null) {
+      advanceTransfers()
       const info = homeClosingInfo()
       summary.closingMonth = info.closingMonth
       summary.closingStatus = info.closingStatus
@@ -543,5 +555,62 @@ export const handlers = [
     const body = (await request.json()) as Partial<(typeof simModes)['card']>
     simModes[server] = { ...body, mode: body.mode ?? 'NORMAL', delayMillis: body.delayMillis ?? null, changedAt: now() }
     return HttpResponse.json({ server: server.toUpperCase(), ...simModes[server] })
+  }),
+
+  // ── 카드 대금 이체 (API-PAY-001~005). /api/transfers/preview를 /:transferNo보다 먼저 ──
+  http.get('/api/transfers/preview', async ({ request }) => {
+    await delay(250)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('FINANCE')) return forbidden()
+    const month = String(new URL(request.url).searchParams.get('month'))
+    const preview = transferPreview(month)
+    if (!preview) return error(409, 'CLOSING_NOT_CONFIRMED', '마감이 확정된 월만 이체할 수 있습니다.')
+    return HttpResponse.json(preview)
+  }),
+
+  http.post('/api/transfers', async ({ request }) => {
+    await delay(400)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('FINANCE')) return forbidden()
+    const bodyText = await request.text()
+    return withIdempotency(request, user, '/api/transfers', bodyText, () => {
+      const { billingMonth } = JSON.parse(bodyText) as { billingMonth?: string }
+      if (!billingMonth) {
+        return error(400, 'INVALID_REQUEST', '입력값을 확인해 주세요.', [{ field: 'billingMonth', message: '필수입니다.' }])
+      }
+      const result = executeTransfers(billingMonth)
+      if (!result.ok) return error(result.status, result.code, result.message)
+      return HttpResponse.json({ billingMonth, transfers: result.transfers }, { status: 202 })
+    })
+  }),
+
+  http.get('/api/transfers', async ({ request }) => {
+    await delay(150)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('FINANCE')) return forbidden()
+    return HttpResponse.json(transferList(String(new URL(request.url).searchParams.get('month'))))
+  }),
+
+  http.get('/api/transfers/:transferNo', async ({ request, params }) => {
+    await delay(150)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('FINANCE')) return forbidden()
+    const detail = transferDetail(String(params.transferNo))
+    if (!detail) return error(404, 'TRANSFER_NOT_FOUND', '이체를 찾을 수 없습니다.')
+    return HttpResponse.json(detail)
+  }),
+
+  http.post('/api/transfers/:transferNo/inquiry', async ({ request, params }) => {
+    await delay(700)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('FINANCE')) return forbidden()
+    const result = manualInquiry(String(params.transferNo))
+    if (!result.ok) return error(result.status, result.code, result.message)
+    return HttpResponse.json(result.transfer)
   }),
 ]

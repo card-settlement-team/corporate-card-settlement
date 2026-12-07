@@ -6,6 +6,7 @@ import { ApprovalsPage } from '../pages/approvals/ApprovalsPage'
 import { ClaimCreatePage } from '../pages/claims/ClaimCreatePage'
 import { ClosingPage } from '../pages/finance/ClosingPage'
 import { ReconciliationsPage } from '../pages/finance/ReconciliationsPage'
+import { TransfersPage } from '../pages/finance/TransfersPage'
 import { HomePage } from '../pages/HomePage'
 import { LoginPage } from '../pages/LoginPage'
 import { NotFoundPage } from '../pages/NotFoundPage'
@@ -18,6 +19,7 @@ const PAGES: Record<string, ReactNode> = {
   '/approvals': <ApprovalsPage />,
   '/finance/closings': <ClosingPage />,
   '/finance/reconciliations': <ReconciliationsPage />,
+  '/finance/transfers': <TransfersPage />,
 }
 
 const pageRoutes = MENU_GROUPS.flatMap((group) =>
