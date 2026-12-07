@@ -25,7 +25,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ErrorResponse> handleBusiness(BusinessException e) {
-        return respond(e.getErrorCode(), e.getFieldErrors());
+        return respond(e.getErrorCode(), e.getDisplayMessage(), e.getFieldErrors());
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -75,11 +75,16 @@ public class GlobalExceptionHandler {
     }
 
     private ResponseEntity<ErrorResponse> respond(ErrorCode errorCode, List<ErrorResponse.FieldError> fieldErrors) {
+        return respond(errorCode, errorCode.getMessage(), fieldErrors);
+    }
+
+    private ResponseEntity<ErrorResponse> respond(ErrorCode errorCode, String message,
+                                                  List<ErrorResponse.FieldError> fieldErrors) {
         // fieldErrors는 400에서만 내려감(API 명세서 공통 규칙)
         List<ErrorResponse.FieldError> body = errorCode == ErrorCode.INVALID_REQUEST
                 ? (fieldErrors == null ? List.of() : fieldErrors)
                 : null;
         return ResponseEntity.status(errorCode.getStatus())
-                .body(ErrorResponse.of(errorCode, body, TraceIdFilter.currentTraceId()));
+                .body(ErrorResponse.of(errorCode, message, body, TraceIdFilter.currentTraceId()));
     }
 }

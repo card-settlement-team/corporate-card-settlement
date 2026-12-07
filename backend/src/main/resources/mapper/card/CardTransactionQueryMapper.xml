@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cardsettlement.card.mapper.CardTransactionQueryMapper">
+
+    <resultMap id="myCardTransactionRow" type="com.cardsettlement.card.domain.MyCardTransactionRow">
+        <constructor>
+            <arg column="card_transaction_id" javaType="_long"/>
+            <arg column="card_no_last4" javaType="string"/>
+            <arg column="transaction_type" javaType="string"/>
+            <arg column="approval_no" javaType="string"/>
+            <arg column="transacted_at" javaType="java.time.LocalDateTime"/>
+            <arg column="merchant_name" javaType="string"/>
+            <arg column="total_amount" javaType="java.math.BigDecimal"/>
+            <arg column="supply_amount" javaType="java.math.BigDecimal"/>
+            <arg column="vat_amount" javaType="java.math.BigDecimal"/>
+            <arg column="canceled" javaType="_boolean"/>
+            <arg column="department_code" javaType="string"/>
+            <arg column="department_name" javaType="string"/>
+            <arg column="claim_id" javaType="java.lang.Long"/>
+            <arg column="claim_status" javaType="string"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="myTransactionsWhere">
+        WHERE cc.holder_member_id = #{memberId}
+          AND ct.transacted_at &gt;= #{fromAt}
+          AND ct.transacted_at &lt; #{toExclusiveAt}
+        <if test="claimed != null and !claimed">
+          AND ct.transaction_type = 'APPROVAL'
+          AND eci.claim_item_id IS NULL
+        </if>
+        <if test="claimed != null and claimed">
+          AND eci.claim_item_id IS NOT NULL
+        </if>
+    </sql>
+
+    <select id="countMyTransactions" resultType="long">
+        /* CardTransactionQueryMapper.countMyTransactions */
+        SELECT COUNT(*)
+          FROM card_transaction ct
+          JOIN corporate_card cc ON cc.card_id = ct.card_id
+          LEFT JOIN expense_claim_item eci ON eci.card_transaction_id = ct.card_transaction_id
+        <include refid="myTransactionsWhere"/>
+    </select>
+
+    <select id="selectMyTransactions" resultMap="myCardTransactionRow">
+        /* CardTransactionQueryMapper.selectMyTransactions */
+        SELECT ct.card_transaction_id,
+               cc.card_no_last4,
+               ct.transaction_type,
+               ct.approval_no,
+               ct.transacted_at,
+               ct.merchant_name,
+               ct.total_amount,
+               ct.supply_amount,
+               ct.vat_amount,
+               CASE WHEN EXISTS (SELECT 1
+                                   FROM card_transaction cx
+                                  WHERE cx.card_company_code = ct.card_company_code
+                                    AND cx.approval_no = ct.approval_no
+                                    AND cx.transaction_type = 'CANCEL')
+                    THEN 1 ELSE 0 END AS canceled,
+               cc.department_code,
+               d.department_name,
+               ec.claim_id,
+               ec.claim_status
+          FROM card_transaction ct
+          JOIN corporate_card cc ON cc.card_id = ct.card_id
+          JOIN department d ON d.department_code = cc.department_code
+          LEFT JOIN expense_claim_item eci ON eci.card_transaction_id = ct.card_transaction_id
+          LEFT JOIN expense_claim ec ON ec.claim_id = eci.claim_id
+        <include refid="myTransactionsWhere"/>
+         ORDER BY ct.transacted_at DESC, ct.card_transaction_id DESC
+        OFFSET #{offset} ROWS FETCH NEXT #{size} ROWS ONLY
+    </select>
+</mapper>

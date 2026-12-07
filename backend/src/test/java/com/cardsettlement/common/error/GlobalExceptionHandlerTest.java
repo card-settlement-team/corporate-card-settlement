@@ -102,6 +102,15 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.message").value(ErrorCode.INTERNAL_ERROR.getMessage()));
     }
 
+    @Test
+    @DisplayName("DEC-37: BusinessException에 커스텀 문구를 넘기면 code는 유지하고 커스텀 문구로 내려간다")
+    void customMessageOverridesDefaultErrorCodeMessage() throws Exception {
+        mockMvc.perform(get("/test/custom-message"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CLAIM_HAS_CANCELED_TRANSACTION"))
+                .andExpect(jsonPath("$.message").value("취소된 카드 내역이 담겨 있습니다. 취소된 내역을 빼고 다시 상신해 주세요."));
+    }
+
     @RestController
     static class SampleController {
 
@@ -122,6 +131,12 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/test/unexpected")
         void unexpected() {
             throw new IllegalStateException("ORA-00942 같은 내부 메시지");
+        }
+
+        @GetMapping("/test/custom-message")
+        void customMessage() {
+            throw new BusinessException(ErrorCode.CLAIM_HAS_CANCELED_TRANSACTION,
+                    "취소된 카드 내역이 담겨 있습니다. 취소된 내역을 빼고 다시 상신해 주세요.");
         }
     }
 
