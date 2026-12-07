@@ -292,9 +292,11 @@ check_actuator_up_via_nginx() {
 }
 
 check_backend_ready_via_nginx() {
-  # backend는 Actuator 미포함이므로 Tomcat/Spring/Flyway 기동 완료 후 HTTP 2xx~4xx 응답 여부로 검증
+  # backend는 현재 Actuator 미포함이므로 실존 엔드포인트(/api/transfers)에서
+  # 404 및 5xx를 제외한 정상 제어 응답(200/400/401)으로만 기동 완료를 검증합니다.
+  # (추후 backend에 내부 전용 /actuator/health 추가 시 "UP" 검증으로 전환 권장)
   docker compose "${COMPOSE_ARGS[@]}" exec -T nginx sh -c \
-    'wget -qS -T 3 --spider "http://backend:8080/api/auth/me" 2>&1 | grep -qE "HTTP/1\.[01] [234][0-9][0-9]"' >/dev/null 2>&1
+    'wget -qS -T 3 --spider "http://backend:8080/api/transfers" 2>&1 | grep -qE "HTTP/1\.[01] (200|400|401)"' >/dev/null 2>&1
 }
 
 check_frontend_ready_via_nginx() {

@@ -67,12 +67,18 @@ class CardTransactionIntegrationTest extends PostgresTestSupport {
         assertThat(all.items()).hasSize(10);
         assertThat(all.items().get(0).cardRefNo()).isEqualTo("C01-0000000001");
         assertThat(all.items().get(0).cardNoLast4()).isEqualTo("1001");
+        assertThat(all.items().get(0).holderName()).isEqualTo("김팀장");
         assertThat(all.items().get(6).cardRefNo()).isEqualTo("C01-0000000007");
         assertThat(all.items().get(6).cardNoLast4()).isEqualTo("1007");
+        assertThat(all.items().get(6).holderName()).isEqualTo("김직원");
         assertThat(all.items().get(7).cardRefNo()).isEqualTo("C02-0000000001");
         assertThat(all.items().get(7).cardNoLast4()).isEqualTo("2001");
+        assertThat(all.items().get(7).holderName()).isEqualTo("이재무");
         assertThat(all.items().get(9).cardRefNo()).isEqualTo("C02-0000000003");
         assertThat(all.items().get(9).cardNoLast4()).isEqualTo("2003");
+        assertThat(all.items().get(9).holderName()).isEqualTo("윤영업");
+        assertThat(all.items()).extracting(item -> item.holderName())
+                .containsExactly("김팀장", "이영업", "박영업", "강팀장", "한영업", "서팀장", "김직원", "이재무", "오개발", "윤영업");
 
         SimCardListResponse c01 = restTemplate.getForObject("/sim/cards?cardCompanyCode=C01", SimCardListResponse.class);
         SimCardListResponse c02 = restTemplate.getForObject("/sim/cards?cardCompanyCode=C02", SimCardListResponse.class);
