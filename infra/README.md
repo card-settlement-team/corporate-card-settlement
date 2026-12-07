@@ -2,6 +2,8 @@
 
 Oracle 메인 DB, PostgreSQL 모의 서버 DB, 메인 백엔드(`backend`), 모의 카드사(`mock-card`), 모의 은행(`mock-bank`), Nginx HTTPS 리버스 프록시를 Docker Compose로 통합 실행·배포하기 위한 운영 가이드입니다.
 
+> **CD 자동 배포 및 Ubuntu 운영 서버 초기 설정 가이드**: [infra/DEPLOYMENT_CD.md](./DEPLOYMENT_CD.md) 참고 (`deploy.sh`, GitHub Actions `deploy-cd`, 서버 사양 산정, GitHub Secrets, UFW/SSH/Certbot 설정)
+
 ---
 
 ## 1. 최초 서버 환경 설정 및 요구 버전

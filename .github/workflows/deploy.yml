@@ -1,0 +1,126 @@
+name: deploy-cd
+
+# 수동 실행 전용 CD 워크플로
+# - 운영 서버·도메인 및 자동 배포 대상 브랜치(develop/main)가 팀원 합의로 확정되기 전까지
+#   workflow_dispatch 수동 트리거만 허용합니다.
+# - 기본 dry_run=true로 설정하여 의도치 않은 즉시 배포를 방지합니다.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "배포 대상 환경 (GitHub Environment 이름)"
+        required: true
+        type: choice
+        default: staging
+        options:
+          - staging
+          - production
+      target_ref:
+        description: "배포할 Git 브랜치, 태그 또는 커밋 SHA (예: develop)"
+        required: true
+        type: string
+        default: develop
+      dry_run:
+        description: "true일 경우 실제 변경 없이 사전 점검 및 실행 계획만 검증"
+        required: true
+        type: boolean
+        default: true
+      health_timeout:
+        description: "배포 후 헬스체크 최대 대기 시간(초)"
+        required: false
+        type: string
+        default: "180"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  validate-and-deploy:
+    name: Deploy (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    timeout-minutes: 20
+
+    steps:
+      - name: Validate deployment inputs and required secrets
+        env:
+          TARGET_REF: ${{ inputs.target_ref }}
+          HEALTH_TIMEOUT: ${{ inputs.health_timeout }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+
+          if ! [[ "${TARGET_REF}" =~ ^[A-Za-z0-9._/@^-]+$ ]]; then
+            echo "::error::허용되지 않은 문자가 포함된 target_ref입니다: ${TARGET_REF}"
+            exit 1
+          fi
+
+          if ! [[ "${HEALTH_TIMEOUT}" =~ ^[0-9]+$ ]] || [[ "${HEALTH_TIMEOUT}" -lt 10 ]]; then
+            echo "::error::health_timeout은 10 이상의 정수여야 합니다: ${HEALTH_TIMEOUT}"
+            exit 1
+          fi
+
+          missing=()
+          [[ -n "${DEPLOY_HOST}" ]] || missing+=("DEPLOY_HOST")
+          [[ -n "${DEPLOY_USER}" ]] || missing+=("DEPLOY_USER")
+          [[ -n "${DEPLOY_SSH_KEY}" ]] || missing+=("DEPLOY_SSH_KEY")
+          [[ -n "${DEPLOY_PATH}" ]] || missing+=("DEPLOY_PATH")
+          [[ -n "${DEPLOY_SSH_KNOWN_HOSTS}" ]] || missing+=("DEPLOY_SSH_KNOWN_HOSTS")
+
+          if [[ ${#missing[@]} -gt 0 ]]; then
+            echo "::error::필수 GitHub Secrets가 등록되지 않았습니다: ${missing[*]}"
+            echo "infra/DEPLOYMENT_CD.md의 GitHub Secrets 등록 가이드를 참고해 운영 서버 정보를 먼저 설정하세요."
+            exit 1
+          fi
+
+      - name: Configure SSH client
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 "${HOME}/.ssh"
+          printf '%s\n' "${DEPLOY_SSH_KEY}" > "${HOME}/.ssh/deploy_key"
+          chmod 600 "${HOME}/.ssh/deploy_key"
+          printf '%s\n' "${DEPLOY_SSH_KNOWN_HOSTS}" > "${HOME}/.ssh/known_hosts"
+          chmod 644 "${HOME}/.ssh/known_hosts"
+
+      - name: Execute remote deployment script over SSH
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          TARGET_REF: ${{ inputs.target_ref }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          HEALTH_TIMEOUT: ${{ inputs.health_timeout }}
+        run: |
+          set -euo pipefail
+          SSH_PORT="${DEPLOY_PORT:-22}"
+          DRY_RUN_FLAG=""
+          if [[ "${DRY_RUN}" == "true" ]]; then
+            DRY_RUN_FLAG="--dry-run"
+          fi
+
+          ssh \
+            -i "${HOME}/.ssh/deploy_key" \
+            -p "${SSH_PORT}" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="${HOME}/.ssh/known_hosts" \
+            -o ConnectTimeout=15 \
+            "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "cd '${DEPLOY_PATH}' && ./infra/scripts/deploy.sh --ref '${TARGET_REF}' --health-timeout '${HEALTH_TIMEOUT}' ${DRY_RUN_FLAG}"
+
+      - name: Cleanup SSH credentials
+        if: always()
+        run: |
+          rm -rf "${HOME}/.ssh/deploy_key" "${HOME}/.ssh/known_hosts"
