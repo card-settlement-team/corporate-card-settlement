@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { createBrowserRouter } from 'react-router-dom'
 import { RequireAuth, RequireRole } from '../auth/guards'
 import { AppLayout } from '../layouts/AppLayout'
+import { ApprovalsPage } from '../pages/approvals/ApprovalsPage'
 import { ClaimCreatePage } from '../pages/claims/ClaimCreatePage'
 import { HomePage } from '../pages/HomePage'
 import { LoginPage } from '../pages/LoginPage'
@@ -12,6 +13,7 @@ import { MENU_GROUPS } from './menu'
 // 다 만든 화면. 여기 없는 메뉴는 PlaceholderPage("준비 중")로 뜬다.
 const PAGES: Record<string, ReactNode> = {
   '/my/claims/new': <ClaimCreatePage />,
+  '/approvals': <ApprovalsPage />,
 }
 
 const pageRoutes = MENU_GROUPS.flatMap((group) =>

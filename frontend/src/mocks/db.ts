@@ -155,6 +155,8 @@ export function toCardTransaction(tx: MockCardTransaction): CardTransaction {
 export interface MockClaim extends ClaimDetail {
   writerId: number
   approverId: number | null
+  submittedAt: string | null
+  decidedAt: string | null
 }
 
 export const claims = new Map<number, MockClaim>()
@@ -169,7 +171,7 @@ export function now() {
 }
 
 export function toClaimDetail(claim: MockClaim, requesterId: number): ClaimDetail {
-  const { writerId, approverId: _approverId, ...rest } = claim
+  const { writerId, approverId: _approverId, submittedAt: _s, decidedAt: _d, ...rest } = claim
   const everSubmitted = claim.history.some((h) => h.actionType === 'SUBMIT')
   return {
     ...rest,
@@ -205,3 +207,146 @@ export function idemKey(userId: number, path: string, key: string) {
 export function errorBody(code: string, message: string, fieldErrors: ErrorResponse['fieldErrors'] = null): ErrorResponse {
   return { code, message, fieldErrors, traceId: crypto.randomUUID().replaceAll('-', '').slice(0, 16) }
 }
+
+// ── 결재함 확인용 초기 결의 ───────────────────────
+// 새로고침할 때마다 다시 만든다. 박팀장(id 3) 결재함에 대기 3건, 처리 완료 2건.
+
+const KIM = MOCK_USERS.find((u) => u.loginId === 'kim.employee')!
+
+function seedTransaction(at: dayjs.Dayjs, merchantName: string, totalAmount: number, type: 'APPROVAL' | 'CANCEL' = 'APPROVAL', approvalNo?: string) {
+  const vatAmount = Math.floor(totalAmount / 11)
+  const id = ++nextCardTxId
+  const tx: MockCardTransaction = {
+    cardTransactionId: id,
+    ownerId: KIM.id,
+    cardNoLast4: String(1000 + KIM.id).slice(-4),
+    transactionType: type,
+    approvalNo: approvalNo ?? String(30012000 + id),
+    transactedAt: at.format('YYYY-MM-DDTHH:mm:ssZ'),
+    merchantName,
+    totalAmount,
+    supplyAmount: totalAmount - vatAmount,
+    vatAmount,
+    departmentCode: KIM.departmentCode,
+    departmentName: KIM.departmentName,
+  }
+  cardTransactions.push(tx)
+  return tx
+}
+
+function seedClaim(opts: {
+  claimId: number
+  items: { tx: MockCardTransaction; accountCode: string; purpose: string }[]
+  allocations?: { departmentCode: string; rate: number }[]
+  submittedAt: dayjs.Dayjs
+  decided?: { status: 'APPROVED' | 'REJECTED'; at: dayjs.Dayjs; reason?: string }
+}) {
+  const approver = personById(3)!
+  const items = opts.items.map(({ tx, accountCode, purpose }, i) => {
+    claimedBy.set(tx.cardTransactionId, opts.claimId)
+    return {
+      claimItemId: opts.claimId * 100 + i,
+      cardTransactionId: tx.cardTransactionId,
+      transactedAt: tx.transactedAt,
+      merchantName: tx.merchantName,
+      totalAmount: tx.totalAmount,
+      accountCode,
+      accountName: ACCOUNT_CODES.find((a) => a.accountCode === accountCode)?.accountName ?? null,
+      purpose,
+    }
+  })
+  const submittedAt = opts.submittedAt.format('YYYY-MM-DDTHH:mm:ssZ')
+  const history: ApprovalHistory[] = [{ actionType: 'SUBMIT', actorName: KIM.name, reason: null, actedAt: submittedAt }]
+  const decidedAt = opts.decided?.at.format('YYYY-MM-DDTHH:mm:ssZ') ?? null
+  if (opts.decided) {
+    history.push({
+      actionType: opts.decided.status === 'APPROVED' ? 'APPROVE' : 'REJECT',
+      actorName: approver.name,
+      reason: opts.decided.reason ?? null,
+      actedAt: decidedAt!,
+    })
+  }
+  const approved = opts.decided?.status === 'APPROVED'
+  claims.set(opts.claimId, {
+    claimId: opts.claimId,
+    claimStatus: opts.decided?.status ?? 'SUBMITTED',
+    writerId: KIM.id,
+    approverId: approver.id,
+    writer: { id: KIM.id, name: KIM.name },
+    approver: { id: approver.id, name: approver.name },
+    totalAmount: items.reduce((s, i) => s + i.totalAmount, 0),
+    items,
+    allocations: allocationsWithNames(opts.allocations ?? [{ departmentCode: KIM.departmentCode, rate: 100 }]),
+    journalEntryId: approved ? 80 + opts.claimId : null,
+    entryNo: approved ? `JE${opts.decided!.at.format('YYYYMMDD')}${String(80 + opts.claimId).padStart(6, '0')}` : null,
+    deletable: false,
+    lastRejectReason: opts.decided?.status === 'REJECTED' ? (opts.decided.reason ?? null) : null,
+    history,
+    updatedAt: decidedAt ?? submittedAt,
+    submittedAt,
+    decidedAt,
+  })
+}
+
+function seedApprovalBox() {
+  const today = dayjs()
+  const monthStart = today.startOf('month')
+  // 이번 달 안의 날짜로 맞춘다(한 결의 같은 달)
+  const daysAgo = (n: number, h: number, m = 0) => {
+    const d = today.subtract(n, 'day').hour(h).minute(m)
+    return d.isBefore(monthStart) ? monthStart.hour(h).minute(m) : d
+  }
+  // 이번 달의 토요일 밤(주말·심야 사용 확인 표시용). 없으면 1일 밤.
+  let saturday = monthStart.day(6)
+  if (saturday.isBefore(monthStart)) saturday = saturday.add(7, 'day')
+  const weekendNight = (saturday.isAfter(today) ? monthStart : saturday).hour(22).minute(35)
+
+  const dinner = seedTransaction(weekendNight, '일식당 스미레', 352000)
+  seedClaim({
+    claimId: 11,
+    items: [{ tx: dinner, accountCode: '813', purpose: '고객사 연말 저녁 미팅' }],
+    submittedAt: daysAgo(2, 9, 12),
+  })
+
+  const taxi = seedTransaction(daysAgo(3, 7, 40), '택시(카카오T)', 18700)
+  const ktx = seedTransaction(daysAgo(3, 8, 5), 'KTX 코레일', 59800)
+  seedClaim({
+    claimId: 12,
+    items: [
+      { tx: ktx, accountCode: '812', purpose: '부산 고객사 출장' },
+      { tx: taxi, accountCode: '812', purpose: '부산 고객사 출장' },
+    ],
+    allocations: [
+      { departmentCode: 'D110', rate: 70 },
+      { departmentCode: 'D120', rate: 30 },
+    ],
+    submittedAt: daysAgo(1, 17, 30),
+  })
+
+  // 상신 뒤에 카드사가 취소를 보내온 내역 → 승인하면 409 CLAIM_HAS_CANCELED_TRANSACTION
+  const flower = seedTransaction(daysAgo(1, 13, 20), '플라워룸 꽃집', 55000)
+  seedClaim({
+    claimId: 13,
+    items: [{ tx: flower, accountCode: '811', purpose: '팀원 결혼 축하 화환' }],
+    submittedAt: daysAgo(0, 9, 0),
+  })
+  seedTransaction(daysAgo(0, 10, 15), '플라워룸 꽃집', 55000, 'CANCEL', flower.approvalNo)
+
+  const lunch = seedTransaction(daysAgo(5, 12, 10), '한식당 다온', 66000)
+  seedClaim({
+    claimId: 10,
+    items: [{ tx: lunch, accountCode: '811', purpose: '팀 점심 회의' }],
+    submittedAt: daysAgo(5, 14, 0),
+    decided: { status: 'APPROVED', at: daysAgo(4, 10, 30) },
+  })
+
+  const supplies = seedTransaction(daysAgo(6, 15, 45), '오피스디포 강남점', 41800)
+  seedClaim({
+    claimId: 9,
+    items: [{ tx: supplies, accountCode: '830', purpose: '구매' }],
+    submittedAt: daysAgo(6, 16, 0),
+    decided: { status: 'REJECTED', at: daysAgo(5, 9, 20), reason: '용도를 구체적으로 적어 주세요. 어떤 물품인지 함께 적어 주세요.' },
+  })
+}
+
+seedApprovalBox()

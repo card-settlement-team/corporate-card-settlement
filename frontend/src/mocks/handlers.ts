@@ -1,6 +1,14 @@
 import dayjs from 'dayjs'
 import { delay, http, HttpResponse } from 'msw'
-import type { ClaimRequest, FieldError, LoginRequest, LoginResponse, Page } from '../api/types'
+import type {
+  ApprovalItem,
+  ClaimRequest,
+  DecisionResponse,
+  FieldError,
+  LoginRequest,
+  LoginResponse,
+  Page,
+} from '../api/types'
 import { MOCK_PASSWORD, MOCK_USERS, homeSummaryFor, type MockUser } from './data'
 import {
   ACCOUNT_CODES,
@@ -153,6 +161,11 @@ export const handlers = [
     summary.monthlyUsageAmount = mine
       .filter((t) => t.transactionType === 'APPROVAL' && !isCanceled(t))
       .reduce((sum, t) => sum + t.totalAmount, 0)
+    if (summary.pendingApprovalCount !== null) {
+      summary.pendingApprovalCount = [...claims.values()].filter(
+        (c) => c.approverId === user.id && c.claimStatus === 'SUBMITTED',
+      ).length
+    }
     summary.unclaimedCount = cardTransactions.filter(
       (t) => t.ownerId === user.id && t.transactionType === 'APPROVAL' && !isCanceled(t) && !claimedBy.has(t.cardTransactionId),
     ).length
@@ -243,6 +256,8 @@ export const handlers = [
         lastRejectReason: null,
         history: [],
         updatedAt: now(),
+        submittedAt: null,
+        decidedAt: null,
       }
       applyClaimBody(claim, user, body)
       claims.set(claimId, claim)
@@ -307,6 +322,8 @@ export const handlers = [
       claim.approverId = approver.id
       claim.approver = { id: approver.id, name: approver.name }
       claim.updatedAt = now()
+      claim.submittedAt = now()
+      claim.decidedAt = null
       addHistory(claim, { actionType: 'SUBMIT', actorName: user.name, reason: null, actedAt: now() })
       return HttpResponse.json(toClaimDetail(claim, user.id))
     })
@@ -323,5 +340,104 @@ export const handlers = [
       claim.writerId === user.id || claim.approverId === user.id || user.roles.includes('FINANCE')
     if (!allowed) return error(403, 'FORBIDDEN', '이 기능을 사용할 권한이 없습니다.')
     return HttpResponse.json(toClaimDetail(claim, user.id))
+  }),
+
+  // API-APV-001 결재함. PENDING = 내가 결재자인 SUBMITTED, DONE = 내가 승인·반려한 결의
+  http.get('/api/approvals', async ({ request }) => {
+    await delay(250)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('APPROVER')) return error(403, 'FORBIDDEN', '이 기능을 사용할 권한이 없습니다.')
+    const params = new URL(request.url).searchParams
+    const box = params.get('box') ?? 'PENDING'
+    const page = Number(params.get('page') ?? 1)
+    const size = Math.min(Number(params.get('size') ?? 20), 100)
+    const mine = [...claims.values()].filter((c) => c.approverId === user.id)
+    const list =
+      box === 'DONE'
+        ? mine
+            .filter((c) => c.decidedAt && (c.claimStatus === 'APPROVED' || c.claimStatus === 'REJECTED'))
+            .sort((a, b) => b.decidedAt!.localeCompare(a.decidedAt!))
+        : mine.filter((c) => c.claimStatus === 'SUBMITTED').sort((a, b) => a.submittedAt!.localeCompare(b.submittedAt!))
+    const items: ApprovalItem[] = list.map((c) => {
+      const writer = MOCK_USERS.find((u) => u.id === c.writerId)
+      const first = c.items[0]
+      const more = c.items.length > 1 ? ` 외 ${c.items.length - 1}건` : ''
+      return {
+        claimId: c.claimId,
+        writerName: c.writer.name,
+        writerDepartmentName: writer?.departmentName ?? '',
+        totalAmount: c.totalAmount,
+        itemCount: c.items.length,
+        claimStatus: c.claimStatus,
+        summary: `${first?.merchantName ?? ''}${more} · ${first?.purpose ?? ''}`,
+        submittedAt: c.submittedAt!,
+        decidedAt: c.decidedAt,
+        approvable: c.writerId !== user.id,
+      }
+    })
+    const res: Page<ApprovalItem> = { page, size, totalCount: items.length, items: items.slice((page - 1) * size, page * size) }
+    return HttpResponse.json(res)
+  }),
+
+  // API-APV-002 결의 승인 (검사 순서 DEC-30)
+  http.post('/api/claims/:claimId/approve', async ({ request, params }) => {
+    await delay(500)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    const claim = claims.get(Number(params.claimId))
+    if (!claim) return error(404, 'CLAIM_NOT_FOUND', '결의를 찾을 수 없습니다.')
+    if (claim.writerId === user.id) return error(403, 'SELF_APPROVAL_NOT_ALLOWED', '본인이 작성한 결의는 승인할 수 없습니다.')
+    if (claim.approverId !== user.id) return error(403, 'NOT_CLAIM_APPROVER', '이 결의의 결재자가 아닙니다.')
+    if (claim.claimStatus !== 'SUBMITTED') return error(409, 'CLAIM_NOT_SUBMITTED', '이미 승인 또는 반려된 결의입니다.')
+    const hasCanceled = claim.items.some((item) => {
+      const tx = cardTransactions.find((t) => t.cardTransactionId === item.cardTransactionId)
+      return tx ? isCanceled(tx) : false
+    })
+    if (hasCanceled) {
+      return error(409, 'CLAIM_HAS_CANCELED_TRANSACTION', '취소된 카드 내역이 담겨 있습니다. 반려 후 수정해 주세요.')
+    }
+    const decidedAt = now()
+    claim.claimStatus = 'APPROVED'
+    claim.decidedAt = decidedAt
+    claim.updatedAt = decidedAt
+    claim.journalEntryId = 80 + claim.claimId
+    claim.entryNo = `JE${dayjs().format('YYYYMMDD')}${String(claim.journalEntryId).padStart(6, '0')}`
+    addHistory(claim, { actionType: 'APPROVE', actorName: user.name, reason: null, actedAt: decidedAt })
+    const res: DecisionResponse = {
+      claimId: claim.claimId,
+      claimStatus: 'APPROVED',
+      journalEntryId: claim.journalEntryId,
+      entryNo: claim.entryNo,
+      decidedAt,
+    }
+    return HttpResponse.json(res)
+  }),
+
+  // API-APV-003 결의 반려 (사유 1~500자)
+  http.post('/api/claims/:claimId/reject', async ({ request, params }) => {
+    await delay(400)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    const claim = claims.get(Number(params.claimId))
+    if (!claim) return error(404, 'CLAIM_NOT_FOUND', '결의를 찾을 수 없습니다.')
+    if (claim.writerId === user.id) return error(403, 'SELF_APPROVAL_NOT_ALLOWED', '본인이 작성한 결의는 승인할 수 없습니다.')
+    if (claim.approverId !== user.id) return error(403, 'NOT_CLAIM_APPROVER', '이 결의의 결재자가 아닙니다.')
+    if (claim.claimStatus !== 'SUBMITTED') return error(409, 'CLAIM_NOT_SUBMITTED', '이미 승인 또는 반려된 결의입니다.')
+    const body = (await request.json().catch(() => ({}))) as { reason?: string }
+    const reason = body.reason?.trim() ?? ''
+    if (reason.length < 1 || reason.length > 500) {
+      return error(400, 'INVALID_REQUEST', '입력값을 확인해 주세요.', [
+        { field: 'reason', message: reason.length === 0 ? '반려 사유는 필수입니다.' : '500자 이내로 적어 주세요.' },
+      ])
+    }
+    const decidedAt = now()
+    claim.claimStatus = 'REJECTED'
+    claim.decidedAt = decidedAt
+    claim.updatedAt = decidedAt
+    claim.lastRejectReason = reason
+    addHistory(claim, { actionType: 'REJECT', actorName: user.name, reason, actedAt: decidedAt })
+    const res: DecisionResponse = { claimId: claim.claimId, claimStatus: 'REJECTED', journalEntryId: null, entryNo: null, decidedAt }
+    return HttpResponse.json(res)
   }),
 ]
