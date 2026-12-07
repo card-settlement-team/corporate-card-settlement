@@ -1,7 +1,11 @@
 package com.cardsettlement.mock.bank.transfer.service;
 
+import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
+
+import org.springframework.beans.factory.annotation.Autowired;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -26,9 +30,16 @@ public class TransferPersistenceService {
     private static final String RESULT_MESSAGE_OK = "정상 처리";
 
     private final BankTransferMapper mapper;
+    private final Clock clock;
 
+    @Autowired
     public TransferPersistenceService(BankTransferMapper mapper) {
+        this(mapper, Clock.system(KST));
+    }
+
+    TransferPersistenceService(BankTransferMapper mapper, Clock clock) {
         this.mapper = mapper;
+        this.clock = clock;
     }
 
     @Transactional
@@ -42,7 +53,7 @@ public class TransferPersistenceService {
 
         long seq = mapper.nextBankTransactionSeq();
         String bankTransactionNo = String.format("B%08d", seq);
-        OffsetDateTime processedAt = OffsetDateTime.now(KST);
+        OffsetDateTime processedAt = OffsetDateTime.now(clock).withOffsetSameInstant(KST).truncatedTo(ChronoUnit.MICROS);
 
         BankTransferRecord candidate = new BankTransferRecord(
                 null,

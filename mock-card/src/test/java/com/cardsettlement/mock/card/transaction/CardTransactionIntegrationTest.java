@@ -304,4 +304,22 @@ class CardTransactionIntegrationTest extends PostgresTestSupport {
         CardBillResponse normalBill = restTemplate.getForObject("/bills?month=2026-12", CardBillResponse.class);
         assertThat(normalBill.items().get(0).billTotalAmount()).isEqualByComparingTo("300000");
     }
+
+    @Test
+    void truncatesNanosecondTransactedAtToMatchPostgresPrecision() {
+        OffsetDateTime nanoTime = OffsetDateTime.parse("2026-12-07T11:10:00.123456789+09:00");
+        CardTransactionItem created = restTemplate.postForObject("/sim/transactions",
+                new SimTransactionRequest("APPROVAL", null, "C01-0000000001", null,
+                        new BigDecimal("11000"), null, null, "나노초가맹점", null, nanoTime),
+                SimTransactionResponse.class).item();
+
+        SimRecentTransactionResponse queried = restTemplate.getForObject(
+                "/sim/transactions?cardRefNo=C01-0000000001&limit=5", SimRecentTransactionResponse.class);
+
+        assertThat(created.transactedAt().getNano() % 1000).isZero();
+        assertThat(created.registeredAt().getNano() % 1000).isZero();
+        assertThat(queried.items()).hasSize(1);
+        assertThat(queried.items().get(0).transactedAt()).isEqualTo(created.transactedAt());
+        assertThat(queried.items().get(0).registeredAt()).isEqualTo(created.registeredAt());
+    }
 }

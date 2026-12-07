@@ -64,7 +64,7 @@ public class BankTransferService {
                 record.bankTransactionNo(),
                 record.resultCode(),
                 record.resultMessage(),
-                record.processedAt());
+                record.processedAt().withOffsetSameInstant(java.time.ZoneOffset.ofHours(9)));
 
         return new TransferExecutionResult(body, outcome.replayed());
     }
@@ -134,7 +134,7 @@ public class BankTransferService {
                 record.bankTransactionNo(),
                 record.resultCode(),
                 record.resultMessage(),
-                record.processedAt());
+                record.processedAt().withOffsetSameInstant(java.time.ZoneOffset.ofHours(9)));
     }
 
     private java.math.BigDecimal resolveInquiryAmount(BankTransferRecord record, SimModeRecord mode) {

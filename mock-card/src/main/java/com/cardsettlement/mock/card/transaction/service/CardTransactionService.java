@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -177,10 +178,10 @@ public class CardTransactionService {
                     "supplyAmount를 지정할 때는 vatAmount도 함께 지정해야 합니다.");
         }
 
-        OffsetDateTime registeredAt = OffsetDateTime.now(KST);
-        OffsetDateTime transactedAt = request.transactedAt() != null
+        OffsetDateTime registeredAt = OffsetDateTime.now(KST).truncatedTo(ChronoUnit.MICROS);
+        OffsetDateTime transactedAt = (request.transactedAt() != null
                 ? request.transactedAt().withOffsetSameInstant(KST)
-                : registeredAt;
+                : registeredAt).truncatedTo(ChronoUnit.MICROS);
         String approvalNo = (request.approvalNo() != null && !request.approvalNo().isBlank())
                 ? request.approvalNo().trim()
                 : String.format("APP%08d", mapper.nextApprovalSeq());
@@ -238,10 +239,10 @@ public class CardTransactionService {
                     "전액 취소만 가능합니다.");
         }
 
-        OffsetDateTime registeredAt = OffsetDateTime.now(KST);
-        OffsetDateTime transactedAt = request.transactedAt() != null
+        OffsetDateTime registeredAt = OffsetDateTime.now(KST).truncatedTo(ChronoUnit.MICROS);
+        OffsetDateTime transactedAt = (request.transactedAt() != null
                 ? request.transactedAt().withOffsetSameInstant(KST)
-                : registeredAt;
+                : registeredAt).truncatedTo(ChronoUnit.MICROS);
 
         CardTransactionRecord cancelRecord = new CardTransactionRecord(
                 null,

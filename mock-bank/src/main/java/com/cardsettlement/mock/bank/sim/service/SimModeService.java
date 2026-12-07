@@ -3,6 +3,7 @@ package com.cardsettlement.mock.bank.sim.service;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.Locale;
 
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -39,7 +40,8 @@ public class SimModeService {
     @EventListener(ApplicationReadyEvent.class)
     @Transactional
     public void resetToNormalOnStartup() {
-        simModeMapper.updateCurrent(SimMode.NORMAL.name(), 0, BigDecimal.ZERO, null, OffsetDateTime.now(KST));
+        simModeMapper.updateCurrent(SimMode.NORMAL.name(), 0, BigDecimal.ZERO, null,
+                OffsetDateTime.now(KST).truncatedTo(ChronoUnit.MICROS));
     }
 
     @Transactional(readOnly = true)
@@ -72,7 +74,7 @@ public class SimModeService {
             }
         }
 
-        OffsetDateTime now = OffsetDateTime.now(KST);
+        OffsetDateTime now = OffsetDateTime.now(KST).truncatedTo(ChronoUnit.MICROS);
         simModeMapper.updateCurrent(targetMode.name(), resolvedDelay, resolvedDiff, resolvedTarget, now);
         Integer exposedDelay = targetMode == SimMode.DELAY ? resolvedDelay : null;
         return new SimModeResponse(SERVER_NAME, targetMode.name(), exposedDelay, now);
