@@ -71,9 +71,10 @@ public class ClaimService {
                 memberId, loginId, idempotencyKey, "POST", "/api/claims", request);
         return idempotencyExecutor.execute(idempotencyRequest, () -> {
             ValidatedSave validated = validateSaveRequest(memberId, null, request);
+            LocalDateTime now = now();
             long claimId = claimMapper.nextClaimId();
-            claimMapper.insertClaim(claimId, memberId, idempotencyKey, loginId);
-            saveItemsAndAllocations(claimId, validated, loginId);
+            claimMapper.insertClaim(claimId, memberId, idempotencyKey, now, loginId);
+            saveItemsAndAllocations(claimId, validated, now, loginId);
             return ResponseEntity.status(HttpStatus.CREATED).body(loadDetail(claimId, memberId));
         });
     }
@@ -91,10 +92,11 @@ public class ClaimService {
         }
 
         ValidatedSave validated = validateSaveRequest(memberId, claimId, request);
+        LocalDateTime now = now();
         claimMapper.deleteClaimItems(claimId);
         claimMapper.deleteClaimAllocations(claimId);
-        saveItemsAndAllocations(claimId, validated, loginId);
-        claimMapper.updateClaimToDraft(claimId, loginId);
+        saveItemsAndAllocations(claimId, validated, now, loginId);
+        claimMapper.updateClaimToDraft(claimId, now, loginId);
         return loadDetail(claimId, memberId);
     }
 
@@ -351,16 +353,16 @@ public class ClaimService {
         return new ValidatedSave(normalizedItems, normalizedAllocations);
     }
 
-    private void saveItemsAndAllocations(long claimId, ValidatedSave validated, String loginId) {
+    private void saveItemsAndAllocations(long claimId, ValidatedSave validated, LocalDateTime now, String loginId) {
         try {
             for (NormalizedItem item : validated.items()) {
-                claimMapper.insertClaimItem(claimId, item.cardTransactionId(), item.accountCode(), item.purpose(), loginId);
+                claimMapper.insertClaimItem(claimId, item.cardTransactionId(), item.accountCode(), item.purpose(), now, loginId);
             }
         } catch (DuplicateKeyException e) {
             throw new BusinessException(ErrorCode.CARD_TRANSACTION_ALREADY_CLAIMED);
         }
         for (NormalizedAllocation alloc : validated.allocations()) {
-            claimMapper.insertClaimAllocation(claimId, alloc.departmentCode(), alloc.rate(), loginId);
+            claimMapper.insertClaimAllocation(claimId, alloc.departmentCode(), alloc.rate(), now, loginId);
         }
     }
 

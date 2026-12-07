@@ -91,25 +91,31 @@
     <insert id="insertClaim">
         /* ClaimMapper.insertClaim */
         INSERT INTO expense_claim (
-               claim_id, writer_member_id, claim_status, idempotency_key, created_by, updated_by)
+               claim_id, writer_member_id, claim_status, idempotency_key,
+               created_at, created_by, updated_at, updated_by)
         VALUES (
-               #{claimId}, #{writerMemberId}, 'DRAFT', #{idempotencyKey}, #{loginId}, #{loginId})
+               #{claimId}, #{writerMemberId}, 'DRAFT', #{idempotencyKey},
+               #{now}, #{loginId}, #{now}, #{loginId})
     </insert>
 
     <insert id="insertClaimItem">
         /* ClaimMapper.insertClaimItem */
         INSERT INTO expense_claim_item (
-               claim_item_id, claim_id, card_transaction_id, account_code, purpose, created_by, updated_by)
+               claim_item_id, claim_id, card_transaction_id, account_code, purpose,
+               created_at, created_by, updated_at, updated_by)
         VALUES (
-               seq_expense_claim_item.NEXTVAL, #{claimId}, #{cardTransactionId}, #{accountCode}, #{purpose}, #{loginId}, #{loginId})
+               seq_expense_claim_item.NEXTVAL, #{claimId}, #{cardTransactionId}, #{accountCode}, #{purpose},
+               #{now}, #{loginId}, #{now}, #{loginId})
     </insert>
 
     <insert id="insertClaimAllocation">
         /* ClaimMapper.insertClaimAllocation */
         INSERT INTO expense_claim_allocation (
-               claim_allocation_id, claim_id, department_code, allocation_rate, created_by, updated_by)
+               claim_allocation_id, claim_id, department_code, allocation_rate,
+               created_at, created_by, updated_at, updated_by)
         VALUES (
-               seq_expense_claim_allocation.NEXTVAL, #{claimId}, #{departmentCode}, #{allocationRate}, #{loginId}, #{loginId})
+               seq_expense_claim_allocation.NEXTVAL, #{claimId}, #{departmentCode}, #{allocationRate},
+               #{now}, #{loginId}, #{now}, #{loginId})
     </insert>
 
     <select id="selectForUpdate" resultMap="claimHeaderRow">
@@ -237,7 +243,7 @@
         /* ClaimMapper.updateClaimToDraft */
         UPDATE expense_claim
            SET claim_status = 'DRAFT',
-               updated_at = SYSTIMESTAMP,
+               updated_at = #{updatedAt},
                updated_by = #{loginId}
          WHERE claim_id = #{claimId}
     </update>
@@ -248,7 +254,7 @@
            SET claim_status = 'SUBMITTED',
                approver_member_id = #{approverMemberId},
                submitted_at = #{submittedAt},
-               updated_at = SYSTIMESTAMP,
+               updated_at = #{submittedAt},
                updated_by = #{loginId}
          WHERE claim_id = #{claimId}
            AND claim_status = 'DRAFT'
@@ -257,9 +263,9 @@
     <insert id="insertSubmitHistory">
         /* ClaimMapper.insertSubmitHistory */
         INSERT INTO approval_history (
-               approval_history_id, claim_id, action_type, actor_member_id, reason, acted_at, created_by)
+               approval_history_id, claim_id, action_type, actor_member_id, reason, acted_at, created_at, created_by)
         VALUES (
-               seq_approval_history.NEXTVAL, #{claimId}, 'SUBMIT', #{actorMemberId}, NULL, #{actedAt}, #{loginId})
+               seq_approval_history.NEXTVAL, #{claimId}, 'SUBMIT', #{actorMemberId}, NULL, #{actedAt}, #{actedAt}, #{loginId})
     </insert>
 
     <select id="selectCardTransactionsByIds" resultMap="cardTxValidationRow">

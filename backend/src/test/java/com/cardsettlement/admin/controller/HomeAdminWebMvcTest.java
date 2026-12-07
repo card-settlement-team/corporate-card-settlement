@@ -21,6 +21,9 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import com.cardsettlement.account.controller.AccountCodeController;
+import com.cardsettlement.account.dto.AccountCodeListResponse;
+import com.cardsettlement.account.service.AccountCodeService;
 import com.cardsettlement.admin.dto.AdminMemberListResponse;
 import com.cardsettlement.admin.dto.UpdateManagerResponse;
 import com.cardsettlement.admin.service.AdminService;
@@ -46,7 +49,8 @@ import com.cardsettlement.home.service.HomeSummaryService;
 @WebMvcTest(controllers = {
         HomeController.class,
         AdminController.class,
-        BudgetController.class
+        BudgetController.class,
+        AccountCodeController.class
 })
 @Import({
         SecurityConfig.class,
@@ -81,6 +85,9 @@ class HomeAdminWebMvcTest {
 
     @MockitoBean
     BudgetService budgetService;
+
+    @MockitoBean
+    AccountCodeService accountCodeService;
 
     private String employeeToken;
     private String financeToken;
@@ -176,5 +183,20 @@ class HomeAdminWebMvcTest {
         mockMvc.perform(get("/api/budgets").header("Authorization", financeToken).param("month", "2026-12"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items").isArray());
+    }
+
+    @Test
+    @DisplayName("COM-001: EMPLOYEE는 계정과목 목록을 조회할 수 있고 미인증은 401")
+    void accountCodesAccessibleForEmployee() throws Exception {
+        mockMvc.perform(get("/api/account-codes"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+
+        when(accountCodeService.listActiveAccountCodes(null)).thenReturn(new AccountCodeListResponse(
+                List.of(new AccountCodeListResponse.Item("811", "복리후생비", "EXPENSE"))));
+
+        mockMvc.perform(get("/api/account-codes").header("Authorization", employeeToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].accountCode").value("811"));
     }
 }

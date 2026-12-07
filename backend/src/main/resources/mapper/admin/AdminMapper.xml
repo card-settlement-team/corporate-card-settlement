@@ -101,8 +101,8 @@
 
     <insert id="insertMemberRole">
         /* AdminMapper.insertMemberRole */
-        INSERT INTO member_role (member_id, role_code, created_by)
-        VALUES (#{memberId}, #{roleCode}, #{createdBy})
+        INSERT INTO member_role (member_id, role_code, created_at, created_by)
+        VALUES (#{memberId}, #{roleCode}, #{createdAt}, #{createdBy})
     </insert>
 
     <select id="existsActiveDepartment" resultType="boolean">
@@ -119,7 +119,7 @@
         /* AdminMapper.updateDepartmentManager */
         UPDATE department
            SET manager_member_id = #{managerMemberId},
-               updated_at = SYSTIMESTAMP,
+               updated_at = #{updatedAt},
                updated_by = #{updatedBy}
          WHERE department_code = #{departmentCode}
     </update>

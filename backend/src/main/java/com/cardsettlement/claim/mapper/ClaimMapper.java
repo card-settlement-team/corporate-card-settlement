@@ -22,17 +22,20 @@ public interface ClaimMapper {
     int insertClaim(@Param("claimId") long claimId,
                     @Param("writerMemberId") long writerMemberId,
                     @Param("idempotencyKey") String idempotencyKey,
+                    @Param("now") LocalDateTime now,
                     @Param("loginId") String loginId);
 
     int insertClaimItem(@Param("claimId") long claimId,
                         @Param("cardTransactionId") long cardTransactionId,
                         @Param("accountCode") String accountCode,
                         @Param("purpose") String purpose,
+                        @Param("now") LocalDateTime now,
                         @Param("loginId") String loginId);
 
     int insertClaimAllocation(@Param("claimId") long claimId,
                               @Param("departmentCode") String departmentCode,
                               @Param("allocationRate") int allocationRate,
+                              @Param("now") LocalDateTime now,
                               @Param("loginId") String loginId);
 
     ClaimHeaderRow selectForUpdate(@Param("claimId") long claimId);
@@ -53,7 +56,9 @@ public interface ClaimMapper {
 
     int deleteClaim(@Param("claimId") long claimId);
 
-    int updateClaimToDraft(@Param("claimId") long claimId, @Param("loginId") String loginId);
+    int updateClaimToDraft(@Param("claimId") long claimId,
+                           @Param("updatedAt") LocalDateTime updatedAt,
+                           @Param("loginId") String loginId);
 
     int updateClaimToSubmitted(@Param("claimId") long claimId,
                                @Param("approverMemberId") long approverMemberId,

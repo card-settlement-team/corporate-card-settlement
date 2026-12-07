@@ -1,5 +1,6 @@
 package com.cardsettlement.admin.mapper;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 import org.apache.ibatis.annotations.Mapper;
@@ -28,11 +29,13 @@ public interface AdminMapper {
 
     int insertMemberRole(@Param("memberId") long memberId,
                          @Param("roleCode") String roleCode,
+                         @Param("createdAt") LocalDateTime createdAt,
                          @Param("createdBy") String createdBy);
 
     boolean existsActiveDepartment(@Param("departmentCode") String departmentCode);
 
     int updateDepartmentManager(@Param("departmentCode") String departmentCode,
                                 @Param("managerMemberId") long managerMemberId,
+                                @Param("updatedAt") LocalDateTime updatedAt,
                                 @Param("updatedBy") String updatedBy);
 }

@@ -5,12 +5,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.List;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -23,17 +26,25 @@ import com.cardsettlement.admin.dto.AdminMemberListResponse;
 import com.cardsettlement.admin.dto.UpdateManagerResponse;
 import com.cardsettlement.admin.dto.UpdateRolesResponse;
 import com.cardsettlement.admin.mapper.AdminMapper;
+import com.cardsettlement.common.config.ClockConfig;
 import com.cardsettlement.common.error.BusinessException;
 import com.cardsettlement.common.error.ErrorCode;
 
 @ExtendWith({MockitoExtension.class, OutputCaptureExtension.class})
 class AdminServiceTest {
 
+    private static final LocalDateTime FIXED_KST_NOW = LocalDateTime.of(2026, 12, 7, 15, 0);
+
     @Mock
     AdminMapper adminMapper;
 
-    @InjectMocks
-    AdminService adminService;
+    private AdminService adminService;
+
+    @BeforeEach
+    void setUp() {
+        Clock fixedClock = Clock.fixed(Instant.parse("2026-12-07T06:00:00Z"), ClockConfig.ZONE);
+        adminService = new AdminService(adminMapper, fixedClock);
+    }
 
     @Test
     @DisplayName("ADM-001 (DEC-20): 부서장은 저장된 권한에 APPROVER를 더해 반환한다")
@@ -92,8 +103,8 @@ class AdminServiceTest {
         UpdateRolesResponse response = adminService.updateMemberRoles(20L, List.of("EMPLOYEE", "FINANCE"), 1L, "admin");
 
         verify(adminMapper).deleteMemberRoles(20L);
-        verify(adminMapper).insertMemberRole(20L, "EMPLOYEE", "admin");
-        verify(adminMapper).insertMemberRole(20L, "FINANCE", "admin");
+        verify(adminMapper).insertMemberRole(20L, "EMPLOYEE", FIXED_KST_NOW, "admin");
+        verify(adminMapper).insertMemberRole(20L, "FINANCE", FIXED_KST_NOW, "admin");
         assertThat(response.roles()).containsExactly("EMPLOYEE", "APPROVER", "FINANCE");
         assertThat(output).contains("권한 변경", "targetMemberId=20", "actorLoginId=admin");
     }
@@ -132,7 +143,7 @@ class AdminServiceTest {
 
         UpdateManagerResponse response = adminService.updateDepartmentManager("D110", 3L, "admin");
 
-        verify(adminMapper).updateDepartmentManager("D110", 3L, "admin");
+        verify(adminMapper).updateDepartmentManager("D110", 3L, FIXED_KST_NOW, "admin");
         assertThat(response.departmentCode()).isEqualTo("D110");
         assertThat(response.managerMemberId()).isEqualTo(3L);
     }

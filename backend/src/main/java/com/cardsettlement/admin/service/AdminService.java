@@ -1,5 +1,8 @@
 package com.cardsettlement.admin.service;
 
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -39,9 +42,11 @@ public class AdminService {
     private static final int MAX_SIZE = 100;
 
     private final AdminMapper adminMapper;
+    private final Clock clock;
 
-    public AdminService(AdminMapper adminMapper) {
+    public AdminService(AdminMapper adminMapper, Clock clock) {
         this.adminMapper = adminMapper;
+        this.clock = clock;
     }
 
     /**
@@ -111,9 +116,10 @@ public class AdminService {
         List<String> beforeEffective = computeEffectiveRoles(
                 adminMapper.selectStoredRoles(targetMemberId), target.manager());
 
+        LocalDateTime now = now();
         adminMapper.deleteMemberRoles(targetMemberId);
         for (String role : validatedRoles) {
-            adminMapper.insertMemberRole(targetMemberId, role, actorLoginId);
+            adminMapper.insertMemberRole(targetMemberId, role, now, actorLoginId);
         }
 
         List<String> afterEffective = computeEffectiveRoles(validatedRoles, target.manager());
@@ -147,8 +153,12 @@ public class AdminService {
                     List.of(new ErrorResponse.FieldError("memberId", "사용 중인 사용자만 부서장으로 지정할 수 있습니다.")));
         }
 
-        adminMapper.updateDepartmentManager(departmentCode, managerMemberId, actorLoginId);
+        adminMapper.updateDepartmentManager(departmentCode, managerMemberId, now(), actorLoginId);
         return new UpdateManagerResponse(departmentCode, managerMemberId);
+    }
+
+    private LocalDateTime now() {
+        return LocalDateTime.now(clock).truncatedTo(ChronoUnit.MILLIS);
     }
 
     private List<String> validateRequestedRoles(List<String> requestedRoles) {
