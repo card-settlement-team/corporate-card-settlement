@@ -1,0 +1,293 @@
+# 법인카드 정산 시스템 CD 배포 및 운영 서버 구축 가이드
+
+이 문서는 PR #11(`feature/integration-infra`)의 Docker Compose 및 Nginx HTTPS 인프라를 기반으로, GitHub Actions SSH 수동 CD 파이프라인, 운영 서버 사양 산정, Ubuntu 초기 설정, 프론트엔드 Docker 연동 준비도, 팀원 협의 사항을 정리합니다.
+
+> **브랜치 의존성 안내**
+> `feature/deployment-cd` 브랜치는 PR #11(`feature/integration-infra` → `develop`)의 통합 인프라(`docker-compose.yml`, `docker-compose.prod.yml`, `infra/nginx/**`)를 기반으로 작성되었습니다. PR #11이 `develop`에 병합된 뒤 이 브랜치를 `develop` 기준으로 리베이스/병합합니다.
+
+---
+
+## 1. CD 자동 배포 아키텍처
+
+```mermaid
+flowchart LR
+  A["GitHub Actions\n(deploy-cd / workflow_dispatch)"] -->|1. 입력·Secrets 검증| B["SSH 접속\n(deploy_key + known_hosts)"]
+  B -->|2. 원격 실행| C["infra/scripts/deploy.sh"]
+  C -->|3. 사전 점검 & 스냅샷| D["현재 커밋 기록 +\n:rollback 이미지 태깅"]
+  D -->|4. 코드 반영 & 빌드| E["git fetch/checkout +\ndocker compose build"]
+  E -->|5. 볼륨 유지 업데이트| F["DB 유지 + 앱/Nginx up -d"]
+  F -->|6. 헬스체크| G{"전체 서비스\nHealthy?"}
+  G -->|Yes| H["last_good_commit 기록 +\ndangling 이미지 정리"]
+  G -->|No| I["자동 롤백\n(:rollback 이미지 + 직전 커밋 복구)"]
+```
+
+### 설계 원칙
+1. **수동 실행(`workflow_dispatch`) 우선**: 운영 서버·도메인·브랜치별 자동 배포 정책이 확정되기 전까지 자동 `push` 트리거를 비활성화하고, 기본값 `dry_run=true`로 안전 장치를 둡니다.
+2. **데이터 볼륨 무손실**: `docker compose down -v` 및 `docker volume prune`을 절대 사용하지 않으며, `oracle-db`/`postgres-db`는 `--no-recreate`로 볼륨을 유지합니다.
+3. **신속한 자동 롤백**: 빌드 전 기존 애플리케이션 이미지(`backend`, `mock-card`, `mock-bank`, `nginx`)를 `:rollback` 태그로 백업해 두므로, 배포 실패 시 재빌드 없이 직전 정상 이미지와 커밋으로 즉시 복구합니다.
+4. **동시 배포 방지**: `concurrency: group: deploy-${{ inputs.environment }}` (`cancel-in-progress: false`)로 중복 배포 충돌을 막습니다.
+5. **보안 SSH 접속**: `StrictHostKeyChecking=yes`와 `DEPLOY_SSH_KNOWN_HOSTS`를 사용해 MITM을 방지하고, 실행 종료 후 `if: always()`로 임시 SSH 키를 삭제합니다.
+
+### 관련 파일
+- 워크플로: `.github/workflows/deploy.yml`
+- 배포 스크립트: `infra/scripts/deploy.sh`
+- 운영 Compose 조합: `docker-compose.yml` + `docker-compose.prod.yml` (+ 호스트 TLS 마운트 시 `docker-compose.override.yml`)
+
+---
+
+## 2. GitHub Secrets 및 Environment 등록 목록
+
+GitHub 저장소 **Settings → Environments**에서 `staging`, `production` 환경을 생성하고 아래 Secrets를 등록합니다. (`production` 환경에는 **Required reviewers** 수동 승인 규칙 활성화를 권장합니다.)
+
+| Secret 이름 | 필수 여부 | 설명 | 생성 / 확인 방법 |
+| --- | :---: | --- | --- |
+| `DEPLOY_HOST` | 필수 | 운영 서버 공인 IP 또는 도메인 | 클라우드 콘솔 확인 (예: `203.0.113.10` 또는 `deploy.example.com`) |
+| `DEPLOY_PORT` | 선택 | SSH 포트 (미등록 시 기본값 `22`) | SSH 포트 변경 시에만 등록 |
+| `DEPLOY_USER` | 필수 | 서버 배포 전용 계정명 | Ubuntu 초기 설정에서 생성한 계정 (예: `deploy`) |
+| `DEPLOY_SSH_KEY` | 필수 | 배포 전용 SSH 개인키 (Ed25519 권장) | `ssh-keygen -t ed25519 -C "github-actions-deploy" -f deploy_ed25519 -N ""` |
+| `DEPLOY_SSH_KNOWN_HOSTS` | 필수 | 신뢰 경로로 지문 검증을 마친 대상 서버 SSH 호스트 공개키 | 아래 **SSH 호스트 키 지문 검증 절차** 참고 |
+| `DEPLOY_PATH` | 필수 | 서버 내 저장소 절대 경로 (`..` 불가) | 예: `/opt/corporate-card-settlement` |
+
+### SSH 호스트 키 지문 검증 절차 (`DEPLOY_SSH_KNOWN_HOSTS`)
+단순 `ssh-keyscan` 결과만 그대로 등록(TOFU)하면 최초 수집 시 중간자 공격(MITM)에 노출될 수 있습니다. 반드시 **신뢰 가능한 별도 경로(클라우드 콘솔 / 직렬 콘솔 / 이미 검증된 세션)**에서 지문을 대조한 뒤 등록합니다.
+
+1. **운영 서버 내부(클라우드 웹 콘솔 등 신뢰 경로)**에서 실제 Ed25519 호스트 키 지문 확인:
+   ```bash
+   ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256
+   ```
+2. **로컬 관리자 PC**에서 원격 호스트 키 수집 및 지문 출력:
+   ```bash
+   ssh-keyscan -p <PORT> -t ed25519 -H <DEPLOY_HOST> > /tmp/known_hosts.candidate
+   ssh-keygen -lf /tmp/known_hosts.candidate -E sha256
+   ```
+3. 두 출력의 `SHA256:...` 지문이 **완전히 일치**함을 확인한 뒤 `/tmp/known_hosts.candidate` 내용을 GitHub Secret `DEPLOY_SSH_KNOWN_HOSTS`에 등록하고 임시 파일을 삭제합니다.
+
+> **주의**: DB 비밀번호, `JWT_SECRET`, `SIM_BASIC_AUTH_PASSWORD` 등 런타임 애플리케이션 비밀값은 GitHub Secrets가 아닌 **운영 서버의 `/opt/corporate-card-settlement/.env` (`chmod 600`)**에서만 관리합니다.
+
+---
+
+## 3. 운영 서버 사양 산정 (CPU / RAM / 디스크)
+
+현재 통합 스택(6개 컨테이너 + 향후 프론트엔드 정적 빌드)의 런타임 및 서버 내 Gradle/Vite 빌드 피크 사용량을 기준으로 산정했습니다.
+
+### 컨테이너별 리소스 추정
+| 서비스 | 이미지 / 런타임 | 평상시 RAM | 피크 RAM (기동/빌드) | 디스크 (이미지 + 데이터) |
+| --- | --- | --- | --- | --- |
+| `oracle-db` | `gvenzl/oracle-free:23-slim-faststart` | 1.5 ~ 2.0 GB | 2.5 GB | 6 ~ 12 GB |
+| `postgres-db` | `postgres:16-alpine` | 128 ~ 256 MB | 512 MB | 1 ~ 3 GB |
+| `backend` | Spring Boot 3 / Java 17 | 512 MB ~ 1.0 GB | 1.5 ~ 2.0 GB (Gradle 빌드) | 1 ~ 2 GB |
+| `mock-card` | Spring Boot 3 / Java 17 | 256 ~ 512 MB | 1.0 GB (Gradle 빌드) | 1 GB |
+| `mock-bank` | Spring Boot 3 / Java 17 | 256 ~ 512 MB | 1.0 GB (Gradle 빌드) | 1 GB |
+| `nginx` (+ `frontend` 정적 파일) | `nginx:1.27-alpine` | 64 ~ 128 MB | 128 MB (Vite 빌드 시 ~1 GB) | 0.5 GB |
+| OS + Docker 데몬 + 빌드 캐시 + 로그 | Ubuntu LTS + Docker | 1.0 ~ 1.5 GB | 2.0 GB | 15 ~ 25 GB |
+
+### 최소 사양 vs 권장 사양
+| 구분 | CPU | RAM | 디스크 | 비고 |
+| --- | --- | --- | --- | --- |
+| **최소 사양 (Minimum)** | **4 vCPU** | **8 GB RAM** (+ 4 GB Swap 필수) | **50 GB SSD** | 시연·소규모 트래픽 기준. 동시 Gradle 빌드 시 Swap 활용 필요 |
+| **권장 사양 (Recommended)** | **4 ~ 8 vCPU** | **16 GB RAM** | **80 ~ 100 GB NVMe SSD** | 무중단 재빌드, Oracle Free 안정 기동, 백업 파일 및 Docker 캐시 여유 확보 |
+
+- **클라우드 인스턴스 예시**:
+  - AWS EC2: 최소 `t3.large`(2 vCPU/8 GB — 빌드 시 CPU 크레딧 주의) → 권장 `t3.xlarge` 또는 `m6i.xlarge`(4 vCPU / 16 GB RAM) + gp3 80 GB
+  - Oracle Cloud / GCP / Naver Cloud: 4 vCPU, 16 GB RAM, 80 GB SSD 동급 인스턴스
+  - **아키텍처**: `x86_64 (amd64)` 권장 (`gvenzl/oracle-free` 및 Gradle/Node 이미지 호환성 최상; `arm64`도 지원)
+
+---
+
+## 4. Ubuntu 22.04 / 24.04 LTS 운영 서버 초기 설정 가이드
+
+### 4.1 시스템 업데이트 및 Swap 설정 (8 GB RAM 서버 필수)
+```bash
+sudo apt-get update && sudo apt-get upgrade -y
+sudo apt-get install -y ca-certificates curl gnupg git ufw fail2ban
+
+# 4GB Swap 생성 (16GB 이상 서버는 선택)
+sudo fallocate -l 4G /swapfile
+sudo chmod 600 /swapfile
+sudo mkswap /swapfile
+sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+```
+
+### 4.2 Docker Engine 및 Docker Compose v2 설치
+`docker-compose.prod.yml`의 `!reset`, `!override` 문법 지원을 위해 **Docker Compose `v2.24.4+`**가 필수입니다.
+
+```bash
+sudo install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg
+sudo chmod a+r /etc/apt/keyrings/docker.gpg
+
+echo \
+  "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu \
+  $(. /etc/os-release && echo "${VERSION_CODENAME}") stable" | \
+  sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
+
+sudo apt-get update
+sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo systemctl enable --now docker
+
+# 버전 확인 (Docker 24.0+, Compose v2.24.4+ 필수)
+docker --version
+docker compose version
+```
+
+### 4.3 배포 전용 계정 생성 및 저장소 배치
+```bash
+sudo adduser --disabled-password --gecos "" deploy
+sudo usermod -aG docker deploy
+
+# GitHub Actions용 공개키 등록
+sudo install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
+sudo tee /home/deploy/.ssh/authorized_keys > /dev/null <<'EOF'
+<deploy_ed25519.pub 공개키 내용>
+EOF
+sudo chown deploy:deploy /home/deploy/.ssh/authorized_keys
+sudo chmod 600 /home/deploy/.ssh/authorized_keys
+
+# 저장소 클론
+sudo install -d -o deploy -g deploy /opt/corporate-card-settlement
+sudo -u deploy git clone https://github.com/card-settlement-team/corporate-card-settlement.git /opt/corporate-card-settlement
+```
+
+### 4.4 방화벽(UFW) 설정
+운영 환경에서는 `22`(SSH), `80`(HTTP→HTTPS 리다이렉트), `443`(HTTPS)만 외부에 개방합니다. DB(`1521`, `5432`)와 내부 API(`8080`, `8081`, `8082`)는 `docker-compose.prod.yml`에서 호스트 포트 바인딩 자체를 제거(`!reset []`)하므로 Docker iptables 우회 노출도 차단됩니다.
+
+```bash
+sudo ufw default deny incoming
+sudo ufw default allow outgoing
+sudo ufw allow 22/tcp comment 'SSH'
+sudo ufw allow 80/tcp comment 'HTTP redirect to HTTPS'
+sudo ufw allow 443/tcp comment 'HTTPS Nginx Gateway'
+sudo ufw enable
+sudo ufw status verbose
+```
+> 클라우드 보안 그룹(AWS Security Group 등)에서도 인바운드 `22`(가능하면 관리자 IP/GitHub Actions 범위 제한), `80`, `443`만 허용합니다.
+
+### 4.5 SSH 보안 강화
+```bash
+sudo tee /etc/ssh/sshd_config.d/99-hardening.conf > /dev/null <<'EOF'
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+MaxAuthTries 4
+ClientAliveInterval 300
+ClientAliveCountMax 2
+EOF
+
+sudo sshd -t
+sudo systemctl reload ssh
+
+# Fail2ban 활성화
+sudo systemctl enable --now fail2ban
+```
+> **주의**: 현재 SSH 세션은 유지한 채 새 터미널에서 `deploy` 계정 키 로그인을 확인한 뒤 종료하세요.
+
+### 4.6 HTTPS 인증서 발급 및 자동 갱신 (Let's Encrypt Certbot)
+도메인 DNS A 레코드가 서버 공인 IP를 가리키도록 설정한 뒤 인증서를 발급합니다.
+
+```bash
+sudo apt-get install -y certbot
+
+# 최초 발급 (80 포트가 비어 있는 초기 상태에서 standalone 방식 사용)
+sudo certbot certonly --standalone -d <YOUR_DOMAIN> -m <ADMIN_EMAIL> --agree-tos --non-interactive
+```
+
+호스트 인증서를 Nginx 컨테이너에 읽기 전용으로 마운트하기 위해 서버 전용 `docker-compose.override.yml`(Git 미추적 권장)을 작성합니다.
+
+```yaml
+# /opt/corporate-card-settlement/docker-compose.override.yml
+services:
+  nginx:
+    volumes:
+      - /etc/letsencrypt/live/<YOUR_DOMAIN>/fullchain.pem:/etc/nginx/certs/server.crt:ro
+      - /etc/letsencrypt/live/<YOUR_DOMAIN>/privkey.pem:/etc/nginx/certs/server.key:ro
+```
+
+인증서 자동 갱신 시 Nginx 무중단 리로드 훅을 등록합니다.
+```bash
+sudo tee /etc/letsencrypt/renewal-hooks/deploy/reload-card-settlement-nginx.sh > /dev/null <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+cd /opt/corporate-card-settlement
+docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.override.yml exec -T nginx nginx -t
+docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.override.yml exec -T nginx nginx -s reload
+EOF
+sudo chmod +x /etc/letsencrypt/renewal-hooks/deploy/reload-card-settlement-nginx.sh
+sudo certbot renew --dry-run
+```
+
+### 4.7 환경변수(`.env`) 설정 및 초기 검증
+```bash
+cd /opt/corporate-card-settlement
+sudo -u deploy cp .env.example .env
+sudo -u deploy chmod 600 .env
+```
+
+`.env`에서 모든 `change_me_*` 값과 도메인을 운영 값으로 교체합니다.
+- `NGINX_SERVER_NAME=<YOUR_DOMAIN>`
+- `JWT_SECRET`: `openssl rand -base64 48`
+- `ORACLE_PASSWORD`, `DB_OWNER_PASSWORD`, `DB_APP_PASSWORD`, `POSTGRES_SUPERUSER_PASSWORD`, `MOCK_*_DB_PASSWORD`, `SIM_BASIC_AUTH_PASSWORD`: 각각 `openssl rand -base64 24` (Oracle 비밀번호에는 따옴표 `"` 제외)
+
+최초 배포 전 드라이런으로 설정을 검증합니다.
+```bash
+sudo -u deploy ./infra/scripts/deploy.sh --ref develop --dry-run
+```
+
+---
+
+## 5. 프론트엔드 원격 브랜치 Docker 연동 준비도 점검 (읽기 전용)
+
+최신 프론트엔드 원격 브랜치 `origin/feature/fe-claim-create`(`21534b0`, `fix: 제어판 /sim 주소를 nginx 규칙에 맞춤`)를 읽기 전용으로 점검한 결과입니다.
+
+### 확인된 호환 사항
+- **기술 스택**: React 19 + Vite 8 + TypeScript 7 + Ant Design 6 (`engines.node >= 24`, 빌드 명령 `npm run build` → `frontend/dist`)
+- **API / Nginx 계약 일치**:
+  - 메인 API: `frontend/src/api/client.ts`가 상대 경로 `baseURL: '/api'` 사용 → Nginx `/api/**` 프록시와 동일 출처로 바로 연동 가능
+  - 시연 제어판 API: `frontend/src/api/sim.ts`가 `/sim/card/**`, `/sim/bank/**`, `/sim/erp/**` 경로 및 `v0.0.7` 필드(`server`, `mode`, `delayMillis`, `changedAt`, `cardCompanyCode`, `diffAmount`, `transferNo`) 사용 → PR #11 Nginx·모의 서버 계약과 완전 일치
+  - 제어판 요청(`simApi`)에 JWT를 붙이지 않아 Nginx Basic Auth와 충돌 없음
+
+### 프론트엔드 `develop` 합류 시 필요한 Docker 통합 작업 (3건)
+1. **`frontend/Dockerfile` 추가**: `node:24-alpine` 멀티스테이지 빌드로 `VITE_USE_MOCK=false npm run build` 실행 후 정적 산출물(`/dist`) 생성
+2. **Nginx 정적 서빙 연결**: `infra/nginx/Dockerfile` 또는 `docker-compose.yml`에서 빌드된 `dist/`를 Nginx에 마운트/복사하고, `infra/nginx/default.conf.template`의 `location /`을 SPA 라우팅(`try_files $uri $uri/ /index.html;`)으로 교체
+3. **MSW 비활성화 확인**: 운영 빌드 시 `VITE_USE_MOCK=false`를 기본값으로 고정하여 `mockServiceWorker.js`가 프로덕션에서 등록되지 않도록 검증
+
+### 프론트엔드 합류 시 `deploy.sh` 확장 방법
+- **방식 A (권장 — Nginx 멀티스테이지 이미지에 `frontend/dist` 통합)**:
+  - Nginx 빌드 컨텍스트에서 `frontend`를 빌드해 `/usr/share/nginx/html`에 복사하면 `nginx` 단일 이미지에 포함되므로 `deploy.sh`의 `APP_IMAGES`/`APP_SERVICES` 변경이 필요 없습니다.
+  - 헬스체크만 `verify_healthchecks()`에서 `https://127.0.0.1/`의 HTTP 200 및 `index.html` 응답 확인을 추가하면 됩니다.
+- **방식 B (별도 `frontend` 컨테이너 운영)**:
+  1. `deploy.sh`의 `APP_IMAGES`에 `"${IMAGE_PREFIX}/frontend"` 추가
+  2. `deploy.sh`의 `APP_SERVICES`에 `"frontend"` 추가 (`nginx` 앞 순서 권장)
+  3. `verify_healthchecks()`에 `check_container_healthy "frontend"` 및 `check_upstream_via_nginx "http://frontend:80/"` 검증 추가
+
+---
+
+## 6. Flyway 마이그레이션과 애플리케이션 롤백의 호환성 및 한계
+
+`deploy.sh`의 자동 롤백은 **애플리케이션 컨테이너 이미지와 Git 커밋**만 직전 상태로 되돌리며, **DB 볼륨(`oracle_data`, `mock_postgres_data`)과 이미 적용된 Flyway 마이그레이션은 자동으로 되돌리지 않습니다.**
+
+### 호환성 한계
+1. **비하위호환(Destructive) 스키마 변경 시 롤백 실패**: 신규 마이그레이션에서 `DROP COLUMN`, `RENAME COLUMN`, 기본값 없는 `NOT NULL` 컬럼 추가, 제약조건 강화 등이 수행되면 직전 버전 애플리케이션이 구 스키마를 기대해 런타임 SQL 오류가 발생합니다.
+2. **Flyway `outOfOrder` / 검증 이슈**: 직전 버전 애플리케이션 코드에는 신규 버전의 `V*__*.sql` 파일이 없으므로, `spring.flyway.validate-on-migrate=true`(기본값) 환경에서는 `flyway_schema_history`에 기록된 상위 버전 마이그레이션이 로컬에 존재하지 않는 상태로 기동될 수 있습니다. (Flyway 기본 설정은 DB에 이미 적용된 더 높은 버전을 허용하지만, 체크섬 변경이나 삭제된 중간 마이그레이션이 있으면 기동이 실패합니다.)
+3. **데이터 변환(Data Migration) 불가역성**: 마이그레이션 중 기존 행 데이터를 덮어쓴 경우 앱 롤백만으로 원복할 수 없습니다.
+
+### 안전한 운영 배포 원칙 (Expand-and-Contract 패턴)
+1. **배포 전 DB 백업 필수**: Flyway 신규 마이그레이션이 포함된 배포 전에는 반드시 Oracle/PostgreSQL 백업을 먼저 수행합니다.
+2. **하위 호환 우선(Expand)**: 신규 컬럼은 `NULL` 허용 또는 `DEFAULT` 값으로 추가하고, 기존 컬럼/테이블은 즉시 삭제하지 않습니다.
+3. **2단계 정리(Contract)**: 구버전으로 롤백할 가능성이 사라진 다음 릴리스에서 사용하지 않는 컬럼/제약을 제거합니다.
+4. **비하위호환 장애 시 복구**: 앱 자동 롤백 대신 ① 수정 마이그레이션(Forward-fix)을 배포하거나, ② 배포 직전 백업본으로 DB를 복구한 뒤 직전 버전 앱을 기동합니다.
+
+---
+
+## 7. 실제 운영 배포 전 팀원 협의 사항 체크리스트
+
+- [ ] **PR #11 병합 순서 확정**: `feature/integration-infra`(PR #11) → `develop` 병합 후 `feature/deployment-cd` 병합
+- [ ] **운영 서버 및 도메인 확정**: 클라우드 벤더, 인스턴스 사양(권장 4 vCPU / 16 GB RAM), 도메인 DNS 및 TLS 인증서 발급 주체
+- [ ] **자동 배포 정책 합의**:
+  - `staging`: `develop` 푸시 시 자동 배포 vs 수동(`workflow_dispatch`) 유지
+  - `production`: `main` 병합/릴리스 태그 시 GitHub Environment 수동 승인 후 배포 여부
+- [ ] **GitHub Secrets / Environment 관리자 지정**: SSH 키 발급·회전(rotation) 담당자 및 `production` 승인자 지정
+- [ ] **프론트엔드 통합 방식 확정**: 단일 Nginx 컨테이너 멀티스테이지 통합 빌드 vs 별도 `frontend` 컨테이너 프록시
+- [ ] **DB 백업 및 모니터링 정책**: Oracle/PostgreSQL 일일 백업 스케줄(`cron`) 및 디스크 용량·헬스체크 알림(Slack/Discord 웹훅 등) 연동 여부
+- [ ] **시연 제어판(`/sim/**`) 운영 보안**: 발표/시연 기간 외 Basic Auth 비밀번호 관리 또는 IP 화이트리스트 적용 여부
