@@ -16,7 +16,7 @@ import { simModes } from './sim'
 
 const RUN_DURATION_MS = 9_000
 
-interface SyntheticEntry {
+export interface SyntheticEntry {
   journalEntryId: number
   entryNo: string
   cardCompanyCode: 'C01' | 'C02'
@@ -55,7 +55,7 @@ const RATE_PATTERNS: { departmentCode: string; rate: number }[][] = [
 
 const entriesCache = new Map<string, SyntheticEntry[]>()
 
-function entriesFor(month: string): SyntheticEntry[] {
+export function entriesFor(month: string): SyntheticEntry[] {
   const cached = entriesCache.get(month)
   if (cached) return cached
   const rand = seeded(Number(month.replace('-', '')))

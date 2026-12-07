@@ -12,6 +12,8 @@ import type {
 import { MOCK_PASSWORD, MOCK_USERS, homeSummaryFor, type MockUser } from './data'
 import {
   ACCOUNT_CODES,
+  ADMIN_MEMBERS,
+  memberRoles,
   DEPARTMENTS,
   addHistory,
   allocationsWithNames,
@@ -34,6 +36,7 @@ import {
   type MockClaim,
 } from './db'
 import { allocationResult, cardBillRecon, closingState, homeClosingInfo, startClosing } from './closing'
+import { journalById, journalsFor } from './ledger'
 import { simModes } from './sim'
 import {
   advanceTransfers,
@@ -254,6 +257,52 @@ export const handlers = [
     const user = currentUser(request)
     if (!user) return unauthorized()
     return HttpResponse.json({ approver: approverFor(user) })
+  }),
+
+  // API-CLM-005 내 결의 현황 (/api/claims/:claimId보다 먼저)
+  http.get('/api/claims/my', async ({ request }) => {
+    await delay(250)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    const q = new URL(request.url).searchParams
+    const status = q.get('status')
+    const page = Number(q.get('page') ?? 1)
+    const size = Math.min(Number(q.get('size') ?? 20), 100)
+    const mine = [...claims.values()]
+      .filter((c) => c.writerId === user.id && (!status || c.claimStatus === status))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    const items = mine.map((c) => {
+      const d = toClaimDetail(c, user.id)
+      return {
+        claimId: d.claimId,
+        claimStatus: d.claimStatus,
+        totalAmount: d.totalAmount,
+        itemCount: d.items.length,
+        approverName: d.approver?.name ?? null,
+        journalEntryId: d.journalEntryId,
+        entryNo: d.entryNo,
+        deletable: d.deletable,
+        lastRejectReason: d.lastRejectReason,
+        updatedAt: d.updatedAt,
+      }
+    })
+    return HttpResponse.json({ page, size, totalCount: items.length, items: items.slice((page - 1) * size, page * size) })
+  }),
+
+  // API-CLM-004 결의 삭제 (한 번도 상신하지 않은 DRAFT만)
+  http.delete('/api/claims/:claimId', async ({ request, params }) => {
+    await delay(300)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    const claim = claims.get(Number(params.claimId))
+    if (!claim) return error(404, 'CLAIM_NOT_FOUND', '결의를 찾을 수 없습니다.')
+    if (claim.writerId !== user.id) return error(403, 'NOT_CLAIM_WRITER', '본인이 작성한 결의만 수정할 수 있습니다.')
+    if (!toClaimDetail(claim, user.id).deletable) {
+      return error(409, 'CLAIM_NOT_DELETABLE', '상신한 적이 있는 결의는 삭제할 수 없습니다.')
+    }
+    for (const item of claim.items) claimedBy.delete(item.cardTransactionId)
+    claims.delete(claim.claimId)
+    return new HttpResponse(null, { status: 204 })
   }),
 
   // API-CLM-001 결의 임시 저장(생성)
@@ -644,5 +693,98 @@ export const handlers = [
     if (!user) return unauthorized()
     if (!user.roles.includes('ADMIN')) return forbidden()
     return HttpResponse.json(collectFromCardCompany(simModes.card.mode === 'DUPLICATE'))
+  }),
+
+  // ── 전표 (API-LED-001·002) ──
+  http.get('/api/journal-entries', async ({ request }) => {
+    await delay(250)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('FINANCE')) return forbidden()
+    const q = new URL(request.url).searchParams
+    const month = String(q.get('month'))
+    const entryType = q.get('entryType')
+    const page = Number(q.get('page') ?? 1)
+    const size = Math.min(Number(q.get('size') ?? 20), 100)
+    const list = journalsFor(month).filter((j) => !entryType || j.entryType === entryType)
+    const items = list.slice((page - 1) * size, page * size).map(({ lines: _l, reversalCardTransactionId: _r, ...rest }) => rest)
+    return HttpResponse.json({ page, size, totalCount: list.length, items })
+  }),
+
+  http.get('/api/journal-entries/:id', async ({ request, params }) => {
+    await delay(200)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('FINANCE')) return forbidden()
+    const j = journalById(Number(params.id))
+    if (!j) return error(404, 'JOURNAL_ENTRY_NOT_FOUND', '전표를 찾을 수 없습니다.')
+    return HttpResponse.json(j)
+  }),
+
+  // ── 사용자·조직도 (API-ADM-001~003) ──
+  http.get('/api/admin/members', async ({ request }) => {
+    await delay(250)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('ADMIN')) return forbidden()
+    const q = new URL(request.url).searchParams
+    const dept = q.get('departmentCode')
+    const page = Number(q.get('page') ?? 1)
+    const size = Math.min(Number(q.get('size') ?? 20), 100)
+    const list = ADMIN_MEMBERS.filter((m) => !dept || m.departmentCode === dept)
+      .sort((a, b) => a.departmentCode.localeCompare(b.departmentCode) || a.memberId - b.memberId)
+      .map((m) => ({
+        memberId: m.memberId,
+        loginId: m.loginId,
+        name: m.name,
+        departmentCode: m.departmentCode,
+        position: m.position,
+        roles: memberRoles(m),
+        manager: DEPARTMENTS.some((d) => d.managerId === m.memberId),
+      }))
+    return HttpResponse.json({ page, size, totalCount: list.length, items: list.slice((page - 1) * size, page * size) })
+  }),
+
+  http.put('/api/admin/members/:memberId/roles', async ({ request, params }) => {
+    await delay(300)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('ADMIN')) return forbidden()
+    const memberId = Number(params.memberId)
+    if (memberId === user.id) return error(403, 'SELF_ROLE_CHANGE_NOT_ALLOWED', '본인 권한은 변경할 수 없습니다.')
+    const target = ADMIN_MEMBERS.find((m) => m.memberId === memberId)
+    if (!target) return error(404, 'NOT_FOUND', '요청한 정보를 찾을 수 없습니다.')
+    const { roles = [] } = (await request.json()) as { roles?: string[] }
+    const allowed = ['EMPLOYEE', 'FINANCE', 'ADMIN']
+    if (roles.includes('APPROVER')) {
+      return error(400, 'INVALID_REQUEST', '입력값을 확인해 주세요.', [
+        { field: 'roles', message: '결재자는 부서장 지정으로 정해집니다.' },
+      ])
+    }
+    if (roles.some((r) => !allowed.includes(r)) || !roles.includes('EMPLOYEE')) {
+      return error(400, 'INVALID_REQUEST', '입력값을 확인해 주세요.', [
+        { field: 'roles', message: 'EMPLOYEE를 포함한 EMPLOYEE·FINANCE·ADMIN 중에서 골라 주세요.' },
+      ])
+    }
+    target.storedRoles = [...new Set(roles)] as typeof target.storedRoles
+    return HttpResponse.json({ memberId, roles: memberRoles(target) })
+  }),
+
+  http.put('/api/admin/departments/:departmentCode/manager', async ({ request, params }) => {
+    await delay(300)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('ADMIN')) return forbidden()
+    const dept = DEPARTMENTS.find((d) => d.departmentCode === params.departmentCode)
+    if (!dept) return error(404, 'NOT_FOUND', '요청한 정보를 찾을 수 없습니다.')
+    const { memberId } = (await request.json()) as { memberId?: number }
+    const member = ADMIN_MEMBERS.find((m) => m.memberId === memberId)
+    if (!member || member.departmentCode !== dept.departmentCode) {
+      return error(400, 'INVALID_REQUEST', '입력값을 확인해 주세요.', [
+        { field: 'memberId', message: '그 부서 소속 사용자만 부서장으로 지정할 수 있습니다.' },
+      ])
+    }
+    dept.managerId = member.memberId
+    return HttpResponse.json({ departmentCode: dept.departmentCode, managerMemberId: member.memberId })
   }),
 ]

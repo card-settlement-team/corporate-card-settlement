@@ -47,7 +47,49 @@ const OTHER_PEOPLE = [
 export function personById(id: number) {
   const user = MOCK_USERS.find((u) => u.id === id)
   if (user) return { id: user.id, name: user.name, position: user.position }
-  return OTHER_PEOPLE.find((p) => p.id === id) ?? null
+  const other = OTHER_PEOPLE.find((p) => p.id === id)
+  if (other) return other
+  const m = ADMIN_MEMBERS.find((x) => x.memberId === id)
+  return m ? { id: m.memberId, name: m.name, position: m.position } : null
+}
+
+// ── 사용자·조직도 (관리 화면) ─────────────────────
+// 로그인 가능한 가짜 계정 4명 + 결재자·부서원으로만 나오는 사람들.
+// 권한은 EMPLOYEE·FINANCE·ADMIN만 저장하고, APPROVER는 부서장이면 계산한다(DEC-20).
+
+export interface AdminMember {
+  memberId: number
+  loginId: string
+  name: string
+  departmentCode: string
+  position: string
+  storedRoles: ('EMPLOYEE' | 'FINANCE' | 'ADMIN')[]
+}
+
+export const ADMIN_MEMBERS: AdminMember[] = [
+  ...MOCK_USERS.map((u) => ({
+    memberId: u.id,
+    loginId: u.loginId,
+    name: u.name,
+    departmentCode: u.departmentCode,
+    position: u.position,
+    storedRoles: u.roles.filter((r) => r !== 'APPROVER') as AdminMember['storedRoles'],
+  })),
+  { memberId: 30, loginId: 'jung.head', name: '정본부장', departmentCode: 'D100', position: '본부장', storedRoles: ['EMPLOYEE'] },
+  { memberId: 31, loginId: 'oh.lead', name: '오팀장', departmentCode: 'D120', position: '팀장', storedRoles: ['EMPLOYEE'] },
+  { memberId: 32, loginId: 'han.finlead', name: '한재무팀장', departmentCode: 'D300', position: '팀장', storedRoles: ['EMPLOYEE', 'FINANCE'] },
+  { memberId: 13, loginId: 'jung.staff', name: '정사원', departmentCode: 'D110', position: '사원', storedRoles: ['EMPLOYEE'] },
+  { memberId: 14, loginId: 'han.daeri', name: '한대리', departmentCode: 'D120', position: '대리', storedRoles: ['EMPLOYEE'] },
+  { memberId: 21, loginId: 'seo.fin', name: '서주임', departmentCode: 'D300', position: '주임', storedRoles: ['EMPLOYEE', 'FINANCE'] },
+  { memberId: 22, loginId: 'yoon.staff', name: '윤사원', departmentCode: 'D900', position: '사원', storedRoles: ['EMPLOYEE'] },
+]
+
+export function isManager(memberId: number) {
+  return DEPARTMENTS.some((d) => d.managerId === memberId)
+}
+
+export function memberRoles(m: AdminMember) {
+  return [...m.storedRoles, ...(isManager(m.memberId) ? (['APPROVER'] as const) : [])]
 }
 
 export function departmentName(code: string) {

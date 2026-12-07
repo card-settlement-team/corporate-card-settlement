@@ -30,10 +30,10 @@ import {
 } from 'antd'
 import type { FormInstance, TableProps } from 'antd'
 import dayjs, { type Dayjs } from 'dayjs'
-import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { getMyCardTransactions, cardKeys } from '../../api/cards'
-import { claimKeys, createClaim, getApproverPreview, submitClaim, updateClaim } from '../../api/claims'
+import { claimKeys, createClaim, getApproverPreview, getClaim, submitClaim, updateClaim } from '../../api/claims'
 import { ApiError } from '../../api/client'
 import { homeKeys } from '../../api/home'
 import { getAccountCodes, getDepartments, referenceKeys, REFERENCE_STALE_MS } from '../../api/reference'
@@ -48,12 +48,18 @@ import { useIdempotencyKey } from '../../lib/idempotency'
 import { PURPOSE_PRESETS, type PurposePreset } from '../../lib/purposes'
 import { useSession } from '../../auth/session'
 import { ApprovalLine } from '../../components/claims/ApprovalLine'
+import { StatusTag } from '../../components/StatusTag'
+import { CLAIM_STATUS } from '../../lib/codes'
+import type { ClaimPrefill } from '../my/CardTransactionsPage'
 
 // 지출결의 작성(기획서 6장, API-CLM-001·002·003·007)
 // - 한 결의에는 같은 달 카드 내역만(DEC-30): 월을 고르고 그 달 내역만 보여 준다.
 // - 취소된 카드 내역은 고를 수 없다(DEC-03).
 // - 배부 기본값은 카드 소속 부서 100%, [배부 나누기]로 부서 추가(정수 %, 합계 100).
 // - 클릭 세 번 안에 상신: 내역 체크 → 용도 입력 → [상신].
+// - 같은 화면으로 작성 중(DRAFT)·반려(REJECTED) 결의를 고쳐 다시 상신한다(/my/claims/:claimId/edit).
+//   반려된 결의를 고치면 DRAFT가 되고, 같은 결의 ID로 다시 상신한다(팀 합의 11/27).
+// - 카드 사용 내역 화면에서 고른 내역을 넘겨받아 미리 선택해 둔다.
 
 interface ItemValue {
   cardTransactionId: number
@@ -84,16 +90,28 @@ function monthRange(month: Dayjs) {
   }
 }
 
-export function ClaimCreatePage() {
+/** /my/claims/:claimId/edit */
+export function ClaimEditPage() {
+  const { claimId } = useParams()
+  return <ClaimCreatePage key={claimId} editClaimId={Number(claimId)} />
+}
+
+export function ClaimCreatePage({ editClaimId }: { editClaimId?: number } = {}) {
   const { message } = App.useApp()
   const session = useSession()
   const navigate = useNavigate()
+  const location = useLocation()
   const queryClient = useQueryClient()
   const [form] = Form.useForm<FormValues>()
+  const prefill = (location.state as { prefill?: ClaimPrefill } | null)?.prefill
+  const isEdit = editClaimId !== undefined
 
-  const [month, setMonth] = useState<Dayjs>(() => dayjs().startOf('month'))
+  const [month, setMonth] = useState<Dayjs>(() => (prefill ? dayjs(`${prefill.month}-01`) : dayjs().startOf('month')))
   const [selected, setSelected] = useState<CardTransaction[]>([])
-  const [claimId, setClaimId] = useState<number | null>(null)
+  const [claimId, setClaimId] = useState<number | null>(editClaimId ?? null)
+  // 수정 모드에서 사용자가 월을 직접 바꿨는지(안 바꿨으면 결의의 달을 보여 준다)
+  const [monthTouched, setMonthTouched] = useState(false)
+  const initialized = useRef(false)
   const [savedAt, setSavedAt] = useState<string | null>(null)
   const [busy, setBusy] = useState<'save' | 'submit' | null>(null)
   const [actionError, setActionError] = useState<unknown>(null)
@@ -103,11 +121,23 @@ export function ClaimCreatePage() {
   const createKey = useIdempotencyKey()
   const submitKey = useIdempotencyKey()
 
-  const range = monthRange(month)
-  const query = { ...range, claimed: false, page: 1, size: 100 }
+  // 고칠 결의(수정 모드)
+  const editing = useQuery({
+    queryKey: claimKeys.detail(editClaimId ?? 0),
+    queryFn: () => getClaim(editClaimId!),
+    enabled: isEdit,
+  })
+  const editClaim = editing.data
+  const editMonth = editClaim?.items[0] ? dayjs(editClaim.items[0].transactedAt).startOf('month') : null
+  const effectiveMonth = isEdit && editMonth && !monthTouched ? editMonth : month
+
+  const range = monthRange(effectiveMonth)
+  // 수정 모드에서는 이 결의에 담긴 내역도 보여야 하므로 담긴 것까지 받아서 거른다
+  const query = { ...range, claimed: isEdit ? undefined : false, page: 1, size: 100 }
   const transactions = useQuery({
     queryKey: cardKeys.my(query),
     queryFn: () => getMyCardTransactions(query),
+    enabled: !isEdit || !!editClaim,
   })
   const accountCodes = useQuery({
     queryKey: referenceKeys.accountCodes,
@@ -146,9 +176,36 @@ export function ClaimCreatePage() {
     if (selected.length === 0) form.setFieldValue('allocations', [])
   }, [selected, form])
 
+  // 처음 한 번: 수정할 결의의 내역·입력값, 또는 카드 사용 내역에서 넘겨받은 선택을 채운다
+  useEffect(() => {
+    if (initialized.current || !transactions.data) return
+    const rowsNow = transactions.data.items
+    if (isEdit) {
+      if (!editClaim) return
+      initialized.current = true
+      form.setFieldsValue({
+        items: editClaim.items.map((i) => ({
+          cardTransactionId: i.cardTransactionId,
+          accountCode: i.accountCode ?? undefined,
+          purpose: i.purpose ?? undefined,
+        })),
+        allocations: editClaim.allocations.map((a) => ({ departmentCode: a.departmentCode, rate: a.rate })),
+      })
+      const ids = new Set(editClaim.items.map((i) => i.cardTransactionId))
+      // oxlint-disable-next-line react/set-state-in-effect -- 서버에서 받은 결의로 처음 한 번 맞춘다
+      setSelected(rowsNow.filter((t) => ids.has(t.cardTransactionId)))
+      setSavedAt(editClaim.updatedAt)
+    } else if (prefill?.cardTransactionIds.length) {
+      initialized.current = true
+      const ids = new Set(prefill.cardTransactionIds)
+      setSelected(rowsNow.filter((t) => ids.has(t.cardTransactionId) && !t.canceled))
+    }
+  }, [transactions.data, editClaim, isEdit, prefill, form])
+
   const changeMonth = (value: Dayjs | null) => {
     if (!value) return
     // 다른 달 내역은 같이 담을 수 없으므로 선택을 비운다
+    setMonthTouched(true)
     setMonth(value.startOf('month'))
     setSelected([])
   }
@@ -268,6 +325,10 @@ export function ClaimCreatePage() {
   }
 
   const resetAll = () => {
+    if (isEdit) {
+      navigate('/my/claims/new')
+      return
+    }
     setSubmitted(null)
     setSelected([])
     setClaimId(null)
@@ -282,7 +343,7 @@ export function ClaimCreatePage() {
   if (submitted) {
     return (
       <>
-        <PageHeader title="지출결의 작성" />
+        <PageHeader title={isEdit ? `결의 ${editClaimId} 수정` : '지출결의 작성'} />
         <Card className="surface-card">
           <Result
             status="success"
@@ -307,8 +368,37 @@ export function ClaimCreatePage() {
     )
   }
 
+  // ── 수정 모드: 불러오는 중·고칠 수 없는 결의 ─────────
+  if (isEdit && (editing.isPending || editing.isError || (editClaim && !['DRAFT', 'REJECTED'].includes(editClaim.claimStatus)))) {
+    return (
+      <>
+        <PageHeader title={`결의 ${editClaimId} 수정`} />
+        {editing.isPending ? (
+          <Skeleton active paragraph={{ rows: 8 }} />
+        ) : editing.isError ? (
+          <ErrorAlert error={editing.error} />
+        ) : (
+          <Card className="surface-card">
+            <Result
+              status="info"
+              title="이 결의는 고칠 수 없어요"
+              subTitle={
+                <>
+                  <StatusTag codes={CLAIM_STATUS} value={editClaim?.claimStatus} /> 상신했거나 승인된 결의는 수정할 수 없어요.
+                </>
+              }
+              extra={<Button onClick={() => navigate('/my/claims')}>내 결의 현황</Button>}
+            />
+          </Card>
+        )}
+      </>
+    )
+  }
+
   // ── 카드 내역 표 ─────────────────────────────────
-  const rows = transactions.data?.items ?? []
+  const rows = (transactions.data?.items ?? []).filter(
+    (t) => t.transactionType === 'APPROVAL' && (t.claimId === null || t.claimId === editClaimId),
+  )
   const columns: TableProps<CardTransaction>['columns'] = [
     {
       title: '사용 일시',
@@ -356,8 +446,12 @@ export function ClaimCreatePage() {
   return (
     <>
       <PageHeader
-        title="지출결의 작성"
-        description="카드 내역을 고르고 용도만 적으면 결재자에게 바로 올라가요."
+        title={isEdit ? `결의 ${editClaimId} 수정` : '지출결의 작성'}
+        description={
+          isEdit
+            ? '고친 뒤 다시 상신하면 같은 결의 번호로 결재자에게 올라가요.'
+            : '카드 내역을 고르고 용도만 적으면 결재자에게 바로 올라가요.'
+        }
         extra={
           claimId ? (
             <Tag color="default" style={{ padding: '4px 10px' }}>
@@ -366,6 +460,16 @@ export function ClaimCreatePage() {
           ) : undefined
         }
       />
+
+      {isEdit && editClaim?.claimStatus === 'REJECTED' && editClaim.lastRejectReason && (
+        <Alert
+          type="error"
+          showIcon
+          style={{ marginBottom: 16 }}
+          title="반려된 결의예요. 사유를 확인하고 고쳐 주세요."
+          description={editClaim.lastRejectReason}
+        />
+      )}
 
       <Form<FormValues>
         form={form}
@@ -387,7 +491,7 @@ export function ClaimCreatePage() {
               extra={
                 <DatePicker
                   picker="month"
-                  value={month}
+                  value={effectiveMonth}
                   onChange={changeMonth}
                   allowClear={false}
                   disabledDate={(d) => d.isAfter(dayjs(), 'month')}
@@ -397,7 +501,7 @@ export function ClaimCreatePage() {
               styles={{ body: { padding: 0 } }}
             >
               <Typography.Text type="secondary" style={{ display: 'block', padding: '12px 20px 0', fontSize: 13 }}>
-                <InfoCircleOutlined /> 한 결의에는 같은 달 내역만 담을 수 있어요. 결의에 아직 담지 않은 {formatMonth(month.format('YYYY-MM'))}{' '}
+                <InfoCircleOutlined /> 한 결의에는 같은 달 내역만 담을 수 있어요. 결의에 아직 담지 않은 {formatMonth(effectiveMonth.format('YYYY-MM'))}{' '}
                 승인 내역이에요.
               </Typography.Text>
               {transactions.isError ? (
@@ -603,7 +707,7 @@ export function ClaimCreatePage() {
                 <Divider style={{ margin: '4px 0 16px' }} />
                 <Flex justify="space-between" style={{ marginBottom: 8 }}>
                   <Typography.Text type="secondary">대상 월</Typography.Text>
-                  <span>{formatMonth(month.format('YYYY-MM'))}</span>
+                  <span>{formatMonth(effectiveMonth.format('YYYY-MM'))}</span>
                 </Flex>
                 <Flex justify="space-between" style={{ marginBottom: 8 }}>
                   <Typography.Text type="secondary">담은 내역</Typography.Text>
