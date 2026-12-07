@@ -117,6 +117,7 @@ export function JournalEntriesPage() {
         ) : (
           <Table<JournalEntrySummary>
             rowKey="journalEntryId"
+            scroll={{ x: 960 }}
             loading={list.isPending}
             dataSource={list.data?.items ?? []}
             columns={columns}

@@ -343,7 +343,7 @@ export function ClaimCreatePage({ editClaimId }: { editClaimId?: number } = {}) 
   if (submitted) {
     return (
       <>
-        <PageHeader title="지출결의 작성" />
+        <PageHeader title={isEdit ? `결의 ${editClaimId} 수정` : '지출결의 작성'} />
         <Card className="surface-card">
           <Result
             status="success"

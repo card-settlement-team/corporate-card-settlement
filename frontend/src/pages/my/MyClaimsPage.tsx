@@ -58,7 +58,7 @@ export function MyClaimsPage() {
   const remove = useMutation({
     mutationFn: deleteClaim,
     onSuccess: (_, claimId) => {
-      message.success(`결의 ${claimId}을 삭제했어요. 담았던 카드 내역은 다시 결의할 수 있어요.`)
+      message.success(`결의 ${claimId}번을 삭제했어요. 담았던 카드 내역은 다시 결의할 수 있어요.`)
       if (openId === claimId) setOpen(null)
       queryClient.invalidateQueries({ queryKey: claimKeys.all })
       queryClient.invalidateQueries({ queryKey: cardKeys.all })
@@ -100,7 +100,7 @@ export function MyClaimsPage() {
       )}
       {r.deletable && (
         <Popconfirm
-          title={`결의 ${r.claimId}을 삭제할까요?`}
+          title={`결의 ${r.claimId}번을 삭제할까요?`}
           description="담았던 카드 내역은 다시 결의할 수 있어요."
           okText="삭제"
           okButtonProps={{ danger: true }}
@@ -176,6 +176,7 @@ export function MyClaimsPage() {
         ) : (
           <Table<ClaimSummary>
             rowKey="claimId"
+            scroll={{ x: 1040 }}
             loading={list.isPending}
             dataSource={list.data?.items ?? []}
             columns={columns}

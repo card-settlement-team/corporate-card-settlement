@@ -89,7 +89,7 @@ export function ApprovalsPage() {
   const approve = useMutation({
     mutationFn: (claimId: number) => approveClaim(claimId),
     onSuccess: (res) => {
-      message.success(`결의 ${res.claimId}을 승인했어요. 전표 ${res.entryNo ?? ''}가 만들어졌어요.`)
+      message.success(`결의 ${res.claimId}번을 승인했어요. 전표 ${res.entryNo ?? ''}가 만들어졌어요.`)
       setSelectedIds((ids) => ids.filter((id) => id !== res.claimId))
       if (openId === res.claimId) setOpenId(null)
       refreshAll()
@@ -456,7 +456,7 @@ function RejectModal({
   const reject = useMutation({
     mutationFn: ({ claimId, reason }: { claimId: number; reason: string }) => rejectClaim(claimId, reason),
     onSuccess: (res) => {
-      message.success(`결의 ${res.claimId}을 반려했어요. 작성자가 고쳐서 다시 올릴 수 있어요.`)
+      message.success(`결의 ${res.claimId}번을 반려했어요. 작성자가 고쳐서 다시 올릴 수 있어요.`)
       form.resetFields()
       onDone(res.claimId)
     },
