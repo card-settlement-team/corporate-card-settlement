@@ -275,11 +275,13 @@ export function runBankRecon(date: string): ReconResult {
   const bank = simModes.bank
   const items: ReconItem[] = ours.map((t, i) => {
     const diffTarget = bank.mode === 'BANK_RECORD_DIFF' && (bank.transferNo ? bank.transferNo === t.transferNo : i === 0)
-    const actualAmount = diffTarget ? t.amount + 1 : t.amount
+    // 우리 FAILED면 은행이 처리하지 않아 은행 내역에 없음 → 일치, 은행 쪽 값은 null(DEC-35)
+    const failed = t.status === 'FAILED'
+    const actualAmount = failed ? null : diffTarget ? t.amount + 1 : t.amount
     // 우리 기록이 처리 중·수동 확인이어도 은행은 이미 처리했다(무응답 모드의 뜻)
-    const actualStatus: TransferStatus = t.status === 'FAILED' ? 'FAILED' : 'DONE'
-    const amountOk = actualAmount === t.amount
-    const statusOk = actualStatus === t.status
+    const actualStatus: TransferStatus | null = failed ? null : 'DONE'
+    const amountOk = failed || actualAmount === t.amount
+    const statusOk = failed || actualStatus === t.status
     return {
       level: 'DETAIL',
       cardCompanyCode: t.cardCompanyCode,
@@ -289,7 +291,7 @@ export function runBankRecon(date: string): ReconResult {
       transferNo: t.transferNo,
       expectedAmount: t.amount,
       actualAmount,
-      differenceAmount: actualAmount - t.amount,
+      differenceAmount: actualAmount === null ? null : actualAmount - t.amount,
       expectedCount: null,
       actualCount: null,
       expectedStatus: t.status,
@@ -299,15 +301,18 @@ export function runBankRecon(date: string): ReconResult {
     }
   })
   const list = bankRecons.get(date) ?? []
+  // 이체도 은행 내역도 없는 날은 저장하지 않고 runNo 0(DEC-35). 그날 조회는 404
+  const empty = items.length === 0
   const result: ReconResult = {
     reconType: 'BANK_TRANSFER',
     baseKey: date,
-    runNo: list.length + 1,
+    runNo: empty ? 0 : list.length + 1,
     reconciledAt: dayjs().format('YYYY-MM-DDTHH:mm:ssZ'),
     matchCount: items.filter((i) => i.matched).length,
     mismatchCount: items.filter((i) => !i.matched).length,
     items,
   }
+  if (empty) return result
   list.push(result)
   bankRecons.set(date, list)
   return result

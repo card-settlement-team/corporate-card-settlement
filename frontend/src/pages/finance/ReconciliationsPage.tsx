@@ -278,6 +278,11 @@ function BankTransferRecon() {
   const run = useMutation({
     mutationFn: () => runBankTransferRecon(date),
     onSuccess: (res) => {
+      // 이체도 은행 내역도 없는 날은 서버가 저장하지 않고 runNo 0으로 답한다(DEC-35). 빈 화면 그대로 둔다
+      if (res.runNo === 0) {
+        message.info('이 날은 이체도 은행 내역도 없어서 대사할 것이 없어요.')
+        return
+      }
       queryClient.setQueryData(reconKeys.bank(date), res)
       queryClient.invalidateQueries({ queryKey: homeKeys.summary })
       message.success(`${res.runNo}회차 이체 대사를 마쳤어요. 일치 ${res.matchCount}건, 불일치 ${res.mismatchCount}건`)

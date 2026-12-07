@@ -269,7 +269,10 @@ export interface JournalLine {
   debitCredit: 'D' | 'C'
   amount: number
   departmentCode: string
+  /** 카드 거래로 만든 전표는 모든 줄에 있음(v0.0.9, DEC-30) */
   cardCompanyCode: string | null
+  /** cardCompanyCode가 있으면 함께 옴(v0.0.9) */
+  cardCompanyName: string | null
   cardTransactionId: number | null
 }
 

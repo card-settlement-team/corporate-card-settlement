@@ -388,7 +388,7 @@ export const handlers = [
         return tx ? isCanceled(tx) : false
       })
       if (hasCanceled) {
-        return error(409, 'CLAIM_HAS_CANCELED_TRANSACTION', '취소된 카드 내역이 담겨 있습니다. 반려 후 수정해 주세요.')
+        return error(409, 'CLAIM_HAS_CANCELED_TRANSACTION', '취소된 카드 내역이 담겨 있습니다. 취소된 내역을 빼고 다시 상신해 주세요.')
       }
       const approver = approverFor(user)
       if (!approver) {

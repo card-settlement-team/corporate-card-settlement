@@ -155,7 +155,7 @@ function EntryDrawer({ id, onClose, onOpen }: { id: number | null; onClose: () =
           {l.accountName} <span className="num" style={{ color: colors.muted, fontSize: 12 }}>({l.accountCode})</span>
           <div style={{ fontSize: 12, color: colors.muted }}>
             {l.departmentCode}
-            {l.cardCompanyCode ? ` · ${cardCompanyName(l.cardCompanyCode)}` : ''}
+            {l.cardCompanyCode ? ` · ${l.cardCompanyName ?? cardCompanyName(l.cardCompanyCode)}` : ''}
           </div>
         </div>
       ),

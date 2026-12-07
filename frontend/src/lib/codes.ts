@@ -102,7 +102,7 @@ export const OUTBOX_STATUS: Record<OutboxStatus, CodeInfo> = {
   RETRY_WAIT: { label: '재시도 대기', color: 'warning' },
 }
 
-/** 카드사 코드 → 이름. 응답에 cardCompanyName이 없는 곳(전표 상세, /sim/cards)에서 쓴다. */
+/** 카드사 코드 → 이름. 응답에 cardCompanyName이 없을 때(/sim/cards, v0.0.8 이전 전표 응답) 쓴다. */
 export const CARD_COMPANY_NAME: Record<string, string> = {
   C01: '모의카드사 A',
   C02: '모의카드사 B',
