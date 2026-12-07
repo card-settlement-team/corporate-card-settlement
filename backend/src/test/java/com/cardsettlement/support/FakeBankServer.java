@@ -3,8 +3,13 @@ package com.cardsettlement.support;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,7 +26,7 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
 /**
- * 테스트용 모의 은행 POST /transfers, GET /transfers/{transferNo}(IF-BANK-001·002). 한승희 님 모의 은행이 붙기 전까지 대신함.
+ * 테스트용 모의 은행 POST /transfers, GET /transfers/{transferNo}, GET /transfers?date=. 한승희 님 모의 은행이 붙기 전까지 대신함.
  * 이체번호(멱등키)마다 처음 처리 결과를 저장해 같은 키 재요청에는 처리하지 않고 처음 결과를 돌려줌. 메인 서버와는 실제 HTTP.
  */
 public class FakeBankServer {
@@ -51,6 +56,13 @@ public class FakeBankServer {
         NO_RESPONSE
     }
 
+    public enum ListMode {
+        NORMAL,
+        FAIL_500,
+        // 요청과 다른 날짜로 응답
+        WRONG_DATE
+    }
+
     private record Processed(JsonNode request, String status, String bankTransactionNo, String resultCode,
                              String resultMessage, OffsetDateTime processedAt) {
     }
@@ -66,6 +78,8 @@ public class FakeBankServer {
     private final List<String> receivedTraceIds = new CopyOnWriteArrayList<>();
     private volatile RequestMode requestMode = RequestMode.NORMAL;
     private volatile InquiryMode inquiryMode = InquiryMode.NORMAL;
+    private volatile ListMode listMode = ListMode.NORMAL;
+    private volatile Clock clock = Clock.systemUTC();
     private volatile long requestDelayMillis;
     private volatile boolean failNewTransfers;
     private volatile CountDownLatch inquiryBarrier;
@@ -98,6 +112,36 @@ public class FakeBankServer {
 
     public void inquiryMode(InquiryMode mode) {
         inquiryMode = mode;
+    }
+
+    public void listMode(ListMode mode) {
+        listMode = mode;
+    }
+
+    /**
+     * 은행 처리 일시를 메인 서버와 같은 시계로 찍음. 일자별 이체 내역의 날짜를 테스트가 정함.
+     */
+    public void clock(Clock clock) {
+        this.clock = clock;
+    }
+
+    /**
+     * 메인 서버가 보낸 적 없는 이체를 은행 기록에만 넣음.
+     */
+    public void addExternalTransfer(String transferNo, String withdrawAccountNo, long amount) {
+        addExternalTransfer(transferNo, withdrawAccountNo, BigDecimal.valueOf(amount));
+    }
+
+    /**
+     * 금액을 그대로 내보냄. 원 미만 같은 형식 오류 금액을 넣을 때 씀.
+     */
+    public void addExternalTransfer(String transferNo, String withdrawAccountNo, BigDecimal amount) {
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("transferNo", transferNo);
+        request.put("withdrawAccountNo", withdrawAccountNo);
+        request.put("depositAccountNo", "999-999-999999");
+        request.put("amount", amount);
+        processed.put(transferNo, process(transferNo, JSON.valueToTree(request)));
     }
 
     /**
@@ -181,6 +225,8 @@ public class FakeBankServer {
         receivedTraceIds.clear();
         requestMode = RequestMode.NORMAL;
         inquiryMode = InquiryMode.NORMAL;
+        listMode = ListMode.NORMAL;
+        clock = Clock.systemUTC();
         requestDelayMillis = 0;
         inquiryBarrier = null;
         requestArrived = null;
@@ -191,6 +237,8 @@ public class FakeBankServer {
             receivedTraceIds.add(exchange.getRequestMethod() + " " + exchange.getRequestHeaders().getFirst("X-Trace-Id"));
             if ("POST".equals(exchange.getRequestMethod())) {
                 handleRequest(exchange);
+            } else if ("/transfers".equals(exchange.getRequestURI().getPath())) {
+                handleList(exchange);
             } else {
                 handleInquiry(exchange);
             }
@@ -272,8 +320,51 @@ public class FakeBankServer {
         send(exchange, 200, response(transferNo, result, amount), false);
     }
 
+    /**
+     * 처리일이 date이고 출금 계좌가 같은 이체. DONE, FAILED 모두. 금액은 BANK_RECORD_DIFF를 반영.
+     */
+    private void handleList(HttpExchange exchange) throws IOException {
+        Map<String, String> query = query(exchange.getRequestURI().getRawQuery());
+        String date = query.get("date");
+        if (listMode == ListMode.FAIL_500) {
+            send(exchange, 500, Map.of("code", "INTERNAL_ERROR", "message", "은행 오류"), false);
+            return;
+        }
+        List<Map<String, Object>> items = new ArrayList<>();
+        processed.forEach((transferNo, result) -> {
+            if (result.processedAt().toLocalDate().toString().equals(date)
+                    && result.request().path("withdrawAccountNo").asText().equals(query.get("withdrawAccountNo"))) {
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("transferNo", transferNo);
+                item.put("amount", result.request().get("amount").decimalValue()
+                        .add(BigDecimal.valueOf(amountDiffs.getOrDefault(transferNo, 0L))));
+                item.put("status", result.status());
+                item.put("depositAccountNo", result.request().path("depositAccountNo").asText());
+                item.put("bankTransactionNo", result.bankTransactionNo());
+                item.put("processedAt", result.processedAt().toString());
+                items.add(item);
+            }
+        });
+        String responseDate = listMode == ListMode.WRONG_DATE ? "1999-01-01" : date;
+        send(exchange, 200, Map.of("date", responseDate, "items", items), false);
+    }
+
+    private static Map<String, String> query(String rawQuery) {
+        Map<String, String> params = new HashMap<>();
+        if (rawQuery == null) {
+            return params;
+        }
+        for (String pair : rawQuery.split("&")) {
+            int at = pair.indexOf('=');
+            if (at > 0) {
+                params.put(pair.substring(0, at), URLDecoder.decode(pair.substring(at + 1), StandardCharsets.UTF_8));
+            }
+        }
+        return params;
+    }
+
     private Processed process(String transferNo, JsonNode body) {
-        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.ofHours(9));
+        OffsetDateTime now = OffsetDateTime.now(clock).withOffsetSameInstant(ZoneOffset.ofHours(9));
         if (failNewTransfers) {
             return new Processed(body, "FAILED", null, "1001", "잔액 부족", now);
         }
