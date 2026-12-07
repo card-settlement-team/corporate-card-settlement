@@ -48,7 +48,7 @@ import { PageHeader } from '../../components/PageHeader'
 import { StatCard } from '../../components/StatCard'
 import { StatusTag } from '../../components/StatusTag'
 import { CLOSING_STATUS } from '../../lib/codes'
-import { errorMessage } from '../../lib/errors'
+import { errorMessage, isReconNotFound } from '../../lib/errors'
 import { formatDateTime, formatMonth } from '../../lib/format'
 import { pollWhile } from '../../lib/polling'
 
@@ -341,6 +341,8 @@ export function ClosingPage() {
             <Card className="surface-card" title="카드사 청구 대사" style={{ height: '100%' }}>
               {recon.isPending ? (
                 <Skeleton active />
+              ) : recon.isError && isReconNotFound(recon.error) ? (
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="이 달에 대사할 카드사 청구가 없어요" />
               ) : recon.isError ? (
                 <ErrorAlert error={recon.error} />
               ) : (

@@ -119,7 +119,9 @@ export function SimulatorPage() {
     queries: servers.map((s) => ({
       queryKey: simKeys.mode(s),
       queryFn: () => getSimMode(s),
-      refetchInterval: POLL_FAST_MS,
+      // 모의 ERP는 선택 기능이라 안 떠 있을 수 있다(배포는 503 ERP_NOT_ENABLED, 로컬은 502). 꺼져 있으면 다시 묻지 않는다.
+      retry: s === 'erp' ? false : undefined,
+      refetchInterval: (q: { state: { status: string } }) => (s === 'erp' && q.state.status === 'error' ? false : POLL_FAST_MS),
     })),
   })
 
@@ -138,7 +140,7 @@ export function SimulatorPage() {
   })
 
   const resetAll = async () => {
-    for (const s of servers) await changeMode.mutateAsync({ server: s, body: { mode: 'NORMAL' } }).catch(() => undefined)
+    for (const s of servers.filter((_, i) => !modes[i].isError)) await changeMode.mutateAsync({ server: s, body: { mode: 'NORMAL' } }).catch(() => undefined)
   }
 
   const abnormal = modes.filter((m) => m.data && m.data.mode !== 'NORMAL').length
@@ -309,7 +311,14 @@ function ModeCard({
       }
       extra={current ? <Tag color={current === 'NORMAL' ? 'success' : 'orange'}>{currentLabel ?? current}</Tag> : null}
     >
-      {query.isError ? (
+      {query.isError && server === 'erp' ? (
+        <Alert
+          type="info"
+          showIcon
+          title="모의 ERP가 꺼져 있어요"
+          description="ERP 전송은 선택 기능이라 아직 모의 ERP 서버를 띄우지 않았어요. 카드사·은행 시연에는 영향이 없어요."
+        />
+      ) : query.isError ? (
         <ErrorAlert error={query.error} />
       ) : (
         <>

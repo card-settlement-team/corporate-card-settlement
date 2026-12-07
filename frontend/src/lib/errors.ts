@@ -27,3 +27,8 @@ export function toFormFields(err: unknown) {
     errors: [fe.message],
   }))
 }
+
+/** 대사 결과가 아직 없음(404 RECON_RESULT_NOT_FOUND). 오류가 아니라 빈 화면으로 보여 준다. */
+export function isReconNotFound(err: unknown) {
+  return err instanceof ApiError && (err.code === 'RECON_RESULT_NOT_FOUND' || err.status === 404)
+}

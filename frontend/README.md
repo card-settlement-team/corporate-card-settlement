@@ -36,6 +36,18 @@ npm run dev        # http://localhost:5173
 | `lee.finance` | 직원, 재무 |
 | `choi.admin` | 직원, 관리자 |
 
+### 진짜 서버에 붙여 보기 (로컬)
+
+1. 저장소 루트에서 `.env.example`을 `.env`로 복사하고 `change_me_...` 값을 바꾼다(`.env`는 Git에 올라가지 않는다).
+2. 저장소 루트에서 DB·메인 서버·모의 카드사·은행을 띄운다. 첫 빌드는 5분쯤 걸린다.
+   ```
+   docker compose up -d --build oracle-db postgres-db mock-card mock-bank backend
+   ```
+3. `frontend/.env.local`에 `VITE_USE_MOCK=false`를 넣고 `npm run dev`.
+4. 로그인 계정은 `backend/src/main/resources/db/migration/V5__insert_initial_data.sql`의 초기 사용자(`admin`, `finance.lee`, `kim.manager`, `kim.employee` 등)를 쓴다. 비밀번호는 같은 파일 주석에 있다.
+
+메인 서버에 아직 없는 API를 쓰는 화면은 오류 안내가 뜬다. 정상이다.
+
 ### 개발 서버 프록시 (`vite.config.ts`)
 
 | 경로 | 보내는 곳 |
