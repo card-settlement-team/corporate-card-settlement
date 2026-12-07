@@ -103,17 +103,18 @@ docker compose down
 
 | 환경 | 실행 명령어 | 노출 포트 |
 |---|---|---|
-| 로컬 개발 | `docker compose up -d` | 모든 서비스 `127.0.0.1` 전용 바인딩 (Oracle `1521`, PostgreSQL `5432`, `mock-card` `8081`, `mock-bank` `8082`, Nginx `8080`/`8443`) |
-| 배포 환경 | `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d` | **Nginx `80`/`443`만 외부 노출** (DB 및 모의 서버 포트는 내부 네트워크 전용, 호스트 미노출) |
+| 로컬 개발 | `docker compose up -d` | 모든 서비스 `127.0.0.1` 전용 바인딩 (Oracle `1521`, PostgreSQL `5432`, `backend` `8080`, `mock-card` `8081`, `mock-bank` `8082`, Nginx `18080`/`18443`) |
+| 배포 환경 | `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d` | **Nginx `80`/`443`만 외부 노출** (DB, 백엔드, 모의 서버 포트는 내부 네트워크 전용, 호스트 미노출) |
 
 ## Nginx 리버스 프록시 & 보안
 
-- **HTTP → HTTPS**: `80` 포트로 들어오는 모든 요청을 `301` HTTPS로 영구 리다이렉트합니다.
-- **`/sim/**` Basic Auth 보호**: `/mock-card/sim/**`, `/mock-bank/sim/**`, `/sim/**` 경로는 `.env`의 `SIM_BASIC_AUTH_USER`/`SIM_BASIC_AUTH_PASSWORD`로 컨테이너 기동 시 동적 생성되는 `.htpasswd`로 보호됩니다.
-- **프록시 라우팅**:
-  - `/mock-card/**` → `mock-card:8081`
-  - `/mock-bank/**` → `mock-bank:8082`
-  - `/api/**` → `${BACKEND_UPSTREAM}` (로컬 기본 `http://host.docker.internal:8080`)
+- **HTTP → HTTPS**: `80` 포트로 들어오는 모든 요청을 `301` HTTPS로 영구 리다이렉트합니다. (로컬은 `NGINX_HTTPS_PORT` 포트 포함, 배포 `443`은 기본 포트 생략)
+- **`/sim/**` Basic Auth 보호**:
+  - `/sim/card/**` → `mock-card:8081/sim/**` (Basic Auth 필수)
+  - `/sim/bank/**` → `mock-bank:8082/sim/**` (Basic Auth 필수)
+  - `/sim/erp/**` → Basic Auth 적용 (`ERP_NOT_ENABLED` `503` 응답, 미구현 시에도 Nginx 정상 기동)
+- **내부 API 및 Actuator 외부 차단**: `/actuator/**`, `/mock-card/**`, `/mock-bank/**`, `/transactions`, `/bills`, `/transfers`는 Nginx에서 `403` 차단하며, 백엔드가 Docker 내부 DNS(`http://mock-card:8081`, `http://mock-bank:8082`)로만 호출합니다.
+- **프록시 라우팅**: `/api/**` → `http://backend:8080`
 - **TLS 인증서**: 운영 환경에서는 `/etc/nginx/certs/server.crt`, `server.key`를 볼륨 마운트하며, 미마운트 시 로컬 개발용 자체 서명 인증서가 자동 생성됩니다.
 
 ## 주의사항

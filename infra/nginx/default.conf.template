@@ -2,8 +2,8 @@ server {
     listen 80;
     server_name ${NGINX_SERVER_NAME};
 
-    # 모든 HTTP 요청을 HTTPS로 영구 리다이렉트
-    return 301 https://$host$request_uri;
+    # HTTP -> HTTPS 리다이렉트 (로컬은 18443 등 포트 포함, 배포는 443 기본 포트 생략)
+    return 301 https://${NGINX_HTTPS_REDIRECT_HOST}$request_uri;
 }
 
 server {
@@ -20,16 +20,21 @@ server {
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-Frame-Options "DENY" always;
 
-    # Docker 내장 DNS (컨테이너 기동 순서와 무관하게 업스트림 해석)
+    # Docker 내장 DNS (서비스 기동 순서와 무관하게 업스트림 해석)
     resolver 127.0.0.11 valid=30s ipv6=off;
 
-    # 모의 카드사 제어 API (/sim/**) — Basic Auth 보호
-    location ^~ /mock-card/sim/ {
+    # Actuator 외부 노출 차단
+    location ^~ /actuator/ {
+        return 403;
+    }
+
+    # 모의 카드사 시연 제어판 API (/sim/card/** -> mock-card:8081/sim/**) — Basic Auth 필수
+    location ^~ /sim/card/ {
         auth_basic "Mock Card Simulation";
         auth_basic_user_file /etc/nginx/auth/.htpasswd;
 
         set $mock_card_upstream http://mock-card:8081;
-        rewrite ^/mock-card/(.*)$ /$1 break;
+        rewrite ^/sim/card/(.*)$ /sim/$1 break;
         proxy_pass $mock_card_upstream;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
@@ -38,25 +43,13 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
-    # 모의 카드사 일반 API 프록시
-    location ^~ /mock-card/ {
-        set $mock_card_upstream http://mock-card:8081;
-        rewrite ^/mock-card/(.*)$ /$1 break;
-        proxy_pass $mock_card_upstream;
-        proxy_http_version 1.1;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-    }
-
-    # 모의 은행 제어 API (/sim/**) — Basic Auth 보호
-    location ^~ /mock-bank/sim/ {
+    # 모의 은행 시연 제어판 API (/sim/bank/** -> mock-bank:8082/sim/**) — Basic Auth 필수
+    location ^~ /sim/bank/ {
         auth_basic "Mock Bank Simulation";
         auth_basic_user_file /etc/nginx/auth/.htpasswd;
 
         set $mock_bank_upstream http://mock-bank:8082;
-        rewrite ^/mock-bank/(.*)$ /$1 break;
+        rewrite ^/sim/bank/(.*)$ /sim/$1 break;
         proxy_pass $mock_bank_upstream;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
@@ -65,31 +58,36 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
-    # 모의 은행 일반 API 프록시 (NO_RESPONSE 모드 대응을 위해 read_timeout 10s 유지)
-    location ^~ /mock-bank/ {
-        set $mock_bank_upstream http://mock-bank:8082;
-        rewrite ^/mock-bank/(.*)$ /$1 break;
-        proxy_pass $mock_bank_upstream;
-        proxy_http_version 1.1;
-        proxy_read_timeout 10s;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+    # 모의 ERP 시연 제어판 API (/sim/erp/**) — Basic Auth 검증 후 미구현 503 응답
+    location ^~ /sim/erp/ {
+        auth_basic "Mock ERP Simulation";
+        auth_basic_user_file /etc/nginx/auth/.htpasswd;
+        try_files /__nonexistent__ @erp_not_enabled;
     }
 
-    # 직접 /sim/** 경로 접근 차단·보호 (Basic Auth)
+    location @erp_not_enabled {
+        default_type application/json;
+        return 503 '{"code":"ERP_NOT_ENABLED","message":"모의 ERP 서버가 아직 구성되지 않았습니다."}';
+    }
+
+    # 그 외 /sim/** 경로도 Basic Auth 적용 후 차단
     location ^~ /sim/ {
         auth_basic "Simulation Control";
         auth_basic_user_file /etc/nginx/auth/.htpasswd;
         return 404;
     }
 
-    # 메인 백엔드 API 프록시
+    # 모의 서버 내부 업무 API 직접 외부 접근 차단 (백엔드가 내부 Docker DNS로만 호출)
+    location ~ ^/(mock-card|mock-bank|mock-erp|transactions|bills|transfers)(/|$) {
+        return 403;
+    }
+
+    # 메인 백엔드 API 프록시 (동일 출처 /api/** -> backend:8080)
     location ^~ /api/ {
         set $backend_upstream ${BACKEND_UPSTREAM};
         proxy_pass $backend_upstream;
         proxy_http_version 1.1;
+        proxy_read_timeout 30s;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -99,5 +97,11 @@ server {
     location = /healthz {
         access_log off;
         return 200 "OK\n";
+    }
+
+    # 프론트엔드 정적/앱 진입점 (frontend 합류 전까지 상태 안내 페이지 응답)
+    location / {
+        default_type text/html;
+        return 200 '<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>법인카드 정산 시스템</title></head><body><h1>법인카드 정산 시스템</h1><p>Nginx HTTPS 게이트웨이가 정상 동작 중입니다. (프론트엔드 앱 합류 대기)</p></body></html>';
     }
 }

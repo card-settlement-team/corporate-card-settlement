@@ -1,6 +1,7 @@
 name: mock-bank-ci
 
 on:
+  workflow_dispatch:
   pull_request:
     branches: [develop, main]
     paths:

@@ -1,6 +1,7 @@
 name: mock-card-ci
 
 on:
+  workflow_dispatch:
   pull_request:
     branches: [develop, main]
     paths:

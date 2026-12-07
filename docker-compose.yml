@@ -1,7 +1,6 @@
 services:
   oracle-db:
     image: gvenzl/oracle-free:23-slim-faststart
-    container_name: card-settlement-oracle
     restart: unless-stopped
     ports:
       - "127.0.0.1:${ORACLE_PORT:-1521}:1521"
@@ -25,7 +24,6 @@ services:
 
   postgres-db:
     image: postgres:16-alpine
-    container_name: card-settlement-mock-postgres
     restart: unless-stopped
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
@@ -58,7 +56,6 @@ services:
     build:
       context: ./mock-card
     image: card-settlement/mock-card:local
-    container_name: card-settlement-mock-card
     restart: unless-stopped
     ports:
       - "127.0.0.1:${MOCK_CARD_PORT:-8081}:8081"
@@ -79,7 +76,6 @@ services:
     build:
       context: ./mock-bank
     image: card-settlement/mock-bank:local
-    container_name: card-settlement-mock-bank
     restart: unless-stopped
     ports:
       - "127.0.0.1:${MOCK_BANK_PORT:-8082}:8082"
@@ -96,23 +92,51 @@ services:
     networks:
       - card-settlement-net
 
+  backend:
+    build:
+      context: ./backend
+    image: card-settlement/backend:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-8080}:8080"
+    environment:
+      DB_URL: jdbc:oracle:thin:@//oracle-db:1521/FREEPDB1
+      DB_APP_USER: ${DB_APP_USER:-CCS_APP}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:?DB_APP_PASSWORD is required}
+      DB_OWNER_USER: ${DB_OWNER_USER:-CCS_OWNER}
+      DB_OWNER_PASSWORD: ${DB_OWNER_PASSWORD:?DB_OWNER_PASSWORD is required}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      MOCK_CARD_URL: http://mock-card:8081
+      MOCK_BANK_URL: http://mock-bank:8082
+      MOCK_ERP_URL: http://mock-erp:8083
+      TRANSFER_WITHDRAW_BANK_CODE: ${TRANSFER_WITHDRAW_BANK_CODE:-999}
+      TRANSFER_WITHDRAW_ACCOUNT_NO: ${TRANSFER_WITHDRAW_ACCOUNT_NO:-100-000-000001}
+    depends_on:
+      oracle-db:
+        condition: service_healthy
+      mock-card:
+        condition: service_started
+      mock-bank:
+        condition: service_started
+    networks:
+      - card-settlement-net
+
   nginx:
     build:
       context: ./infra/nginx
     image: card-settlement/nginx:local
-    container_name: card-settlement-nginx
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${NGINX_HTTP_PORT:-8080}:80"
-      - "127.0.0.1:${NGINX_HTTPS_PORT:-8443}:443"
+      - "127.0.0.1:${NGINX_HTTP_PORT:-18080}:80"
+      - "127.0.0.1:${NGINX_HTTPS_PORT:-18443}:443"
     environment:
       NGINX_SERVER_NAME: ${NGINX_SERVER_NAME:-localhost}
-      BACKEND_UPSTREAM: ${BACKEND_UPSTREAM:-http://host.docker.internal:8080}
+      NGINX_HTTPS_PORT: ${NGINX_HTTPS_PORT:-18443}
+      BACKEND_UPSTREAM: ${BACKEND_UPSTREAM:-http://backend:8080}
       SIM_BASIC_AUTH_USER: ${SIM_BASIC_AUTH_USER:?SIM_BASIC_AUTH_USER is required}
       SIM_BASIC_AUTH_PASSWORD: ${SIM_BASIC_AUTH_PASSWORD:?SIM_BASIC_AUTH_PASSWORD is required}
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     depends_on:
+      - backend
       - mock-card
       - mock-bank
     networks:
