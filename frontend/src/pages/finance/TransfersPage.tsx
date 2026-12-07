@@ -1,0 +1,559 @@
+import {
+  BankOutlined,
+  CheckCircleFilled,
+  ClockCircleOutlined,
+  ExclamationCircleFilled,
+  HistoryOutlined,
+  ReloadOutlined,
+  SendOutlined,
+  SyncOutlined,
+} from '@ant-design/icons'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  Alert,
+  App,
+  Button,
+  Card,
+  Col,
+  DatePicker,
+  Descriptions,
+  Drawer,
+  Empty,
+  Flex,
+  Modal,
+  Progress,
+  Row,
+  Skeleton,
+  Table,
+  Timeline,
+  Tooltip,
+  Typography,
+} from 'antd'
+import dayjs, { type Dayjs } from 'dayjs'
+import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { ApiError } from '../../api/client'
+import { homeKeys } from '../../api/home'
+import { reconKeys } from '../../api/closings'
+import {
+  executeTransfer,
+  getTransfer,
+  getTransferPreview,
+  getTransfers,
+  inquireTransfer,
+  transferKeys,
+} from '../../api/transfers'
+import type { Transfer, TransferList, TransferPreview } from '../../api/types'
+import { colors } from '../../app/theme'
+import { ErrorAlert } from '../../components/ErrorAlert'
+import { Money } from '../../components/Money'
+import { PageHeader } from '../../components/PageHeader'
+import { StatCard } from '../../components/StatCard'
+import { StatusTag } from '../../components/StatusTag'
+import { TRANSFER_EVENT, TRANSFER_STATUS } from '../../lib/codes'
+import { errorMessage } from '../../lib/errors'
+import { formatDateTime, formatDateTimeSec, formatMonth } from '../../lib/format'
+import { useIdempotencyKey } from '../../lib/idempotency'
+import { pollWhile } from '../../lib/polling'
+
+// 카드 대금 이체(기획서 3장, 5.4, API-PAY-001~005)
+// - 마감이 확정된 달만 이체. 금액은 확정 때 받은 카드사 청구 총액이고 서버가 다시 계산한다(DEC-22).
+// - 확인 창이 열릴 때 멱등키를 만든다. 같은 요청을 다시 보내도 한 번만 처리된다.
+// - 은행 응답이 늦으면 실패가 아니라 '처리 중'. 서버가 같은 이체번호로 재조회하고,
+//   5회 안에 확정 못 하면 '수동 확인 필요'. 화면 조치는 [다시 조회]뿐이고 [다시 이체]는 없다(이중 지급 방지).
+// - 처리 중인 이체가 있으면 3초마다 목록을 조회한다.
+
+const MAX_INQUIRY = 5
+
+/** 1초마다 바뀌는 현재 시각(재조회까지 남은 시간 표시용). active일 때만 돈다 */
+function useNow(active: boolean) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!active) return
+    const id = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(id)
+  }, [active])
+  return now
+}
+
+export function TransfersPage() {
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const [month, setMonth] = useState<Dayjs>(() => dayjs().subtract(1, 'month').startOf('month'))
+  const ym = month.format('YYYY-MM')
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [detailNo, setDetailNo] = useState<string | null>(null)
+
+  const list = useQuery({
+    queryKey: transferKeys.list(ym),
+    queryFn: () => getTransfers(ym),
+    refetchInterval: pollWhile<TransferList>((d) => d.processingCount > 0),
+  })
+  const preview = useQuery({
+    queryKey: transferKeys.preview(ym),
+    queryFn: () => getTransferPreview(ym),
+    retry: false,
+  })
+
+  const items = list.data?.items ?? []
+  const hasTransfers = items.length > 0
+  const notConfirmed = preview.error instanceof ApiError && preview.error.code === 'CLOSING_NOT_CONFIRMED'
+  const now = useNow(items.some((t) => t.status === 'PROCESSING'))
+
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: transferKeys.all })
+    queryClient.invalidateQueries({ queryKey: homeKeys.summary })
+    queryClient.invalidateQueries({ queryKey: reconKeys.all })
+  }
+
+  const total = items.reduce((s, t) => s + t.amount, 0)
+  const doneCount = items.filter((t) => t.status === 'DONE').length
+  const processingCount = list.data?.processingCount ?? 0
+  const manualCount = items.filter((t) => t.status === 'MANUAL_CHECK').length
+
+  return (
+    <>
+      <PageHeader
+        title="카드 대금 이체"
+        description="마감이 확정된 달의 카드 대금을 카드사 계좌로 보내요."
+        extra={
+          <DatePicker
+            picker="month"
+            value={month}
+            allowClear={false}
+            format="YYYY년 M월 청구분"
+            onChange={(v) => v && setMonth(v.startOf('month'))}
+            disabledDate={(d) => d.isAfter(dayjs(), 'month')}
+          />
+        }
+      />
+
+      {list.isPending || preview.isPending ? (
+        <Skeleton active paragraph={{ rows: 6 }} />
+      ) : list.isError ? (
+        <ErrorAlert error={list.error} />
+      ) : !hasTransfers ? (
+        notConfirmed ? (
+          <Card className="surface-card">
+            <Empty
+              image={<ClockCircleOutlined style={{ fontSize: 40, color: '#d1d5db' }} />}
+              description={`${formatMonth(ym)} 마감이 아직 확정되지 않았어요. 마감이 확정된 달만 이체할 수 있어요.`}
+            >
+              <Button type="primary" onClick={() => navigate('/finance/closings')}>
+                월 마감으로
+              </Button>
+            </Empty>
+          </Card>
+        ) : preview.isError ? (
+          <ErrorAlert error={preview.error} />
+        ) : (
+          <PreviewCard preview={preview.data} onExecute={() => setConfirmOpen(true)} />
+        )
+      ) : (
+        <>
+          <Row gutter={[16, 16]}>
+            <Col xs={24} sm={12} xl={6}>
+              <StatCard label={`${formatMonth(ym)} 이체 합계`} value={total.toLocaleString('ko-KR')} unit="원" icon={<BankOutlined />} tone="primary" />
+            </Col>
+            <Col xs={24} sm={12} xl={6}>
+              <StatCard label="완료" value={doneCount} unit={`/ ${items.length}건`} icon={<CheckCircleFilled />} tone="success" />
+            </Col>
+            <Col xs={24} sm={12} xl={6}>
+              <StatCard
+                label="처리 중"
+                value={processingCount}
+                unit="건"
+                icon={<SyncOutlined spin={processingCount > 0} />}
+                tone={processingCount ? 'warning' : 'neutral'}
+                hint={processingCount ? '3초마다 새로 고쳐요' : undefined}
+              />
+            </Col>
+            <Col xs={24} sm={12} xl={6}>
+              <StatCard
+                label="수동 확인 필요"
+                value={manualCount}
+                unit="건"
+                icon={<ExclamationCircleFilled />}
+                tone={manualCount ? 'danger' : 'neutral'}
+              />
+            </Col>
+          </Row>
+
+          <Flex vertical gap={12} style={{ marginTop: 16 }}>
+            {items.map((t) => (
+              <TransferCard key={t.transferNo} transfer={t} now={now} onOpen={() => setDetailNo(t.transferNo)} onChanged={refresh} />
+            ))}
+          </Flex>
+
+          {doneCount === items.length && (
+            <Alert
+              style={{ marginTop: 16 }}
+              type="success"
+              showIcon
+              title="모든 카드사에 대금 이체를 마쳤어요."
+              description="다음 날 은행 이체 내역과 맞춰 보는 이체 대사로 최종 확인해요."
+              action={
+                <Button onClick={() => navigate(`/finance/reconciliations?tab=bank&date=${items[0].requestedAt?.slice(0, 10)}`)}>
+                  이체 대사
+                </Button>
+              }
+            />
+          )}
+        </>
+      )}
+
+      {confirmOpen && preview.data && (
+        <ConfirmModal
+          preview={preview.data}
+          onClose={() => setConfirmOpen(false)}
+          onFinished={() => {
+            setConfirmOpen(false)
+            refresh()
+          }}
+        />
+      )}
+
+      <TransferDrawer transferNo={detailNo} onClose={() => setDetailNo(null)} />
+    </>
+  )
+}
+
+// ── 이체 전: 미리보기 ───────────────────────────────
+
+function PreviewCard({ preview, onExecute }: { preview: TransferPreview; onExecute: () => void }) {
+  return (
+    <Card
+      className="surface-card"
+      title={`${formatMonth(preview.billingMonth)} 청구분 이체 예정`}
+      extra={
+        <Button type="primary" size="large" icon={<SendOutlined />} onClick={onExecute}>
+          이체 실행
+        </Button>
+      }
+    >
+      <Alert
+        type="info"
+        showIcon
+        style={{ marginBottom: 16 }}
+        title="마감이 확정됐어요. 카드사가 보낸 청구 총액만큼 이체해요."
+        description="금액은 화면이 아니라 서버가 확정 때 받은 청구 내역으로 다시 계산해요."
+      />
+      <PreviewTable preview={preview} />
+    </Card>
+  )
+}
+
+function PreviewTable({ preview }: { preview: TransferPreview }) {
+  return (
+    <Table
+      size="middle"
+      rowKey="cardCompanyCode"
+      pagination={false}
+      dataSource={preview.items}
+      columns={[
+        { title: '카드사', dataIndex: 'cardCompanyName' },
+        {
+          title: '입금 계좌',
+          key: 'account',
+          render: (_, r) => (
+            <span className="num">
+              모의은행({r.depositBankCode}) {r.depositAccountNo} · {r.depositHolderName}
+            </span>
+          ),
+        },
+        { title: '금액', dataIndex: 'amount', align: 'right', render: (v: number) => <Money value={v} strong /> },
+      ]}
+      summary={() => (
+        <Table.Summary.Row>
+          <Table.Summary.Cell index={0} colSpan={2}>
+            <b>합계</b>
+          </Table.Summary.Cell>
+          <Table.Summary.Cell index={1} align="right">
+            <Money value={preview.totalAmount} strong style={{ fontSize: 16 }} />
+          </Table.Summary.Cell>
+        </Table.Summary.Row>
+      )}
+    />
+  )
+}
+
+// ── 이체 확인 창(열릴 때 멱등키 생성) ───────────────
+
+function ConfirmModal({
+  preview,
+  onClose,
+  onFinished,
+}: {
+  preview: TransferPreview
+  onClose: () => void
+  onFinished: () => void
+}) {
+  const { message } = App.useApp()
+  const idem = useIdempotencyKey()
+  const execute = useMutation({
+    mutationFn: () => executeTransfer(preview.billingMonth, idem.key),
+    onSuccess: (res) => {
+      idem.settle()
+      message.success(`${res.transfers.length}건의 이체를 은행에 요청했어요.`)
+      onFinished()
+    },
+    onError: (err) => {
+      idem.settle(err)
+      if (err instanceof ApiError && (err.isNoResponse || err.status >= 500)) {
+        // 서버에는 요청이 들어갔을 수 있으므로 실패로 보지 않고 목록으로 다시 확인한다(팀 합의 11/27)
+        message.warning('응답이 늦어지고 있어요. 이체 목록에서 결과를 확인할게요.')
+        onFinished()
+        return
+      }
+      message.error(errorMessage(err))
+      if (err instanceof ApiError && (err.code === 'TRANSFER_ALREADY_EXISTS' || err.code === 'CLOSING_NOT_CONFIRMED')) {
+        onFinished()
+      }
+    },
+  })
+
+  return (
+    <Modal
+      open
+      width={640}
+      title={`${formatMonth(preview.billingMonth)} 카드 대금 이체`}
+      okText={`${preview.totalAmount.toLocaleString('ko-KR')}원 이체`}
+      okButtonProps={{ icon: <SendOutlined />, loading: execute.isPending }}
+      cancelText="취소"
+      cancelButtonProps={{ disabled: execute.isPending }}
+      onOk={() => execute.mutate()}
+      onCancel={onClose}
+      maskClosable={!execute.isPending}
+      closable={!execute.isPending}
+    >
+      <Typography.Paragraph>아래 계좌로 대금을 보내요. 보낸 뒤에는 되돌릴 수 없어요.</Typography.Paragraph>
+      <PreviewTable preview={preview} />
+      <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: 12, marginBottom: 0 }}>
+        이체번호는 서버가 만들어 은행에 보내요. 같은 요청이 두 번 가도 은행은 한 번만 처리해요.
+      </Typography.Paragraph>
+    </Modal>
+  )
+}
+
+// ── 이체 한 건 ─────────────────────────────────────
+
+function TransferCard({
+  transfer: t,
+  now,
+  onOpen,
+  onChanged,
+}: {
+  transfer: Transfer
+  now: number
+  onOpen: () => void
+  onChanged: () => void
+}) {
+  const { message } = App.useApp()
+  const inquiry = useMutation({
+    mutationFn: () => inquireTransfer(t.transferNo),
+    onSuccess: (res) => {
+      message.success(
+        res.status === 'DONE' ? `${t.cardCompanyName} 이체가 은행에서 완료된 것을 확인했어요.` : '은행에 다시 물어봤어요.',
+      )
+      onChanged()
+    },
+    onError: (err) => {
+      message.error(errorMessage(err))
+      onChanged()
+    },
+  })
+
+  const borderColor =
+    t.status === 'MANUAL_CHECK' ? colors.danger : t.status === 'PROCESSING' ? colors.warning : colors.border
+  const secondsLeft = t.nextInquiryAt ? Math.max(0, Math.ceil((dayjs(t.nextInquiryAt).valueOf() - now) / 1000)) : null
+  const canInquire = t.status === 'PROCESSING' || t.status === 'MANUAL_CHECK'
+
+  return (
+    <Card className="surface-card" style={{ borderColor, borderWidth: t.status === 'MANUAL_CHECK' ? 2 : 1 }} styles={{ body: { padding: 20 } }}>
+      <Flex justify="space-between" align="center" gap={16} wrap>
+        <Flex align="center" gap={14} style={{ minWidth: 260 }}>
+          <div
+            style={{
+              width: 44,
+              height: 44,
+              borderRadius: 12,
+              display: 'grid',
+              placeItems: 'center',
+              background: colors.primarySoft,
+              color: colors.primary,
+              fontSize: 20,
+            }}
+          >
+            <BankOutlined />
+          </div>
+          <div>
+            <Flex align="center" gap={8}>
+              <Typography.Text strong style={{ fontSize: 16 }}>
+                {t.cardCompanyName}
+              </Typography.Text>
+              <StatusTag codes={TRANSFER_STATUS} value={t.status} />
+            </Flex>
+            <div className="num" style={{ fontSize: 12, color: colors.muted }}>
+              {t.transferNo} · {t.depositAccountNo}
+            </div>
+          </div>
+        </Flex>
+        <Money value={t.amount} strong style={{ fontSize: 20 }} />
+        <Flex gap={8}>
+          <Button icon={<HistoryOutlined />} onClick={onOpen}>
+            이력
+          </Button>
+          {canInquire && (
+            <Tooltip title="이 이체번호로 은행에 처리 결과를 바로 다시 물어봐요">
+              <Button
+                type={t.status === 'MANUAL_CHECK' ? 'primary' : 'default'}
+                icon={<ReloadOutlined />}
+                loading={inquiry.isPending}
+                onClick={() => inquiry.mutate()}
+              >
+                다시 조회
+              </Button>
+            </Tooltip>
+          )}
+        </Flex>
+      </Flex>
+
+      {t.status === 'REQUESTED' && (
+        <Typography.Text type="secondary" style={{ display: 'block', marginTop: 12 }}>
+          <SyncOutlined spin /> 은행에 요청했어요. 응답을 기다리는 중이에요.
+        </Typography.Text>
+      )}
+
+      {t.status === 'PROCESSING' && (
+        <Alert
+          style={{ marginTop: 14 }}
+          type="warning"
+          showIcon
+          icon={<SyncOutlined spin />}
+          title="은행 응답이 늦어 처리 중이에요. 실패가 아니에요."
+          description={
+            <div>
+              은행이 이미 이체했을 수 있어서 같은 이체번호로 결과를 다시 물어보고 있어요.
+              <Flex align="center" gap={12} style={{ marginTop: 8 }}>
+                <Progress
+                  percent={(t.inquiryCount / MAX_INQUIRY) * 100}
+                  steps={MAX_INQUIRY}
+                  showInfo={false}
+                  strokeColor={colors.warning}
+                />
+                <span className="num">
+                  재조회 {t.inquiryCount} / {MAX_INQUIRY}회
+                  {secondsLeft !== null ? ` · 다음 조회까지 ${secondsLeft}초` : ''}
+                </span>
+              </Flex>
+            </div>
+          }
+        />
+      )}
+
+      {t.status === 'MANUAL_CHECK' && (
+        <Alert
+          style={{ marginTop: 14 }}
+          type="error"
+          showIcon
+          title={`재조회 ${MAX_INQUIRY}회 동안 은행 결과를 확인하지 못했어요.`}
+          description="은행에서 이미 돈이 나갔을 수 있어서 다시 이체하지 않아요. [다시 조회]로 결과를 확인하거나, 다음 날 이체 대사로 확정해 주세요."
+        />
+      )}
+
+      {t.status === 'DONE' && (
+        <Typography.Text type="secondary" style={{ display: 'block', marginTop: 12, fontSize: 13 }}>
+          <CheckCircleFilled style={{ color: colors.success }} /> {formatDateTime(t.completedAt)} 완료 · 은행 결과 {t.bankResultCode}{' '}
+          {t.bankResultMessage}
+          {t.inquiryCount > 0 ? ` · 자동 재조회 ${t.inquiryCount}회` : ''}
+        </Typography.Text>
+      )}
+
+      {t.status === 'FAILED' && (
+        <Alert
+          style={{ marginTop: 14 }}
+          type="error"
+          showIcon
+          title={`은행이 이체를 거절했어요. ${t.bankResultMessage ?? ''}`}
+          description="실패한 이체를 다시 보내는 기능은 이번 범위에 없어요."
+        />
+      )}
+    </Card>
+  )
+}
+
+// ── 이체 이력 서랍 ─────────────────────────────────
+
+function TransferDrawer({ transferNo, onClose }: { transferNo: string | null; onClose: () => void }) {
+  const detail = useQuery({
+    queryKey: transferKeys.detail(transferNo ?? ''),
+    queryFn: () => getTransfer(transferNo!),
+    enabled: transferNo !== null,
+    refetchInterval: (q) => {
+      const s = q.state.data?.status
+      return s === 'REQUESTED' || s === 'PROCESSING' ? 3_000 : false
+    },
+  })
+  const t = detail.data
+
+  return (
+    <Drawer open={transferNo !== null} onClose={onClose} size={560} title={`이체 ${transferNo ?? ''}`}>
+      {detail.isPending ? (
+        <Skeleton active />
+      ) : detail.isError ? (
+        <ErrorAlert error={detail.error} />
+      ) : t ? (
+        <>
+          <Descriptions
+            size="small"
+            column={2}
+            items={[
+              { key: 'company', label: '카드사', children: t.cardCompanyName },
+              { key: 'status', label: '상태', children: <StatusTag codes={TRANSFER_STATUS} value={t.status} /> },
+              { key: 'amount', label: '금액', children: <Money value={t.amount} strong /> },
+              { key: 'month', label: '청구월', children: formatMonth(t.billingMonth) },
+              { key: 'account', label: '입금 계좌', children: `${t.depositBankCode} ${t.depositAccountNo}`, span: 2 },
+              { key: 'requested', label: '요청', children: formatDateTimeSec(t.requestedAt) },
+              { key: 'completed', label: '완료', children: formatDateTimeSec(t.completedAt) },
+            ]}
+          />
+          <Typography.Title level={5} style={{ marginTop: 24 }}>
+            요청·응답·재조회 이력
+          </Typography.Title>
+          <Timeline
+            items={t.history.map((h) => ({
+              color:
+                h.toStatus === 'DONE'
+                  ? 'green'
+                  : h.toStatus === 'MANUAL_CHECK' || h.toStatus === 'FAILED'
+                    ? 'red'
+                    : h.eventType === 'TIMEOUT' || h.detailMessage?.includes('timed out')
+                      ? 'orange'
+                      : 'blue',
+              content: (
+                <div>
+                  <Flex gap={8} align="baseline" wrap>
+                    <Typography.Text strong>
+                      {TRANSFER_EVENT[h.eventType]}
+                      {h.inquirySeq ? ` ${h.inquirySeq}차` : ''}
+                    </Typography.Text>
+                    <Typography.Text type="secondary" className="num" style={{ fontSize: 12 }}>
+                      {formatDateTimeSec(h.occurredAt)}
+                    </Typography.Text>
+                  </Flex>
+                  <div style={{ fontSize: 13 }}>
+                    {h.fromStatus ? `${TRANSFER_STATUS[h.fromStatus].label} → ` : ''}
+                    {TRANSFER_STATUS[h.toStatus].label}
+                    {h.httpStatus ? ` · HTTP ${h.httpStatus}` : ''}
+                    {h.bankResultCode ? ` · 은행 결과 ${h.bankResultCode}` : ''}
+                  </div>
+                  {h.detailMessage && <div style={{ fontSize: 12, color: colors.muted }}>{h.detailMessage}</div>}
+                </div>
+              ),
+            }))}
+          />
+        </>
+      ) : null}
+    </Drawer>
+  )
+}

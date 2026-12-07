@@ -1,0 +1,591 @@
+import {
+  ApiOutlined,
+  BankOutlined,
+  CloudServerOutlined,
+  CopyOutlined,
+  CreditCardOutlined,
+  DownloadOutlined,
+  ExperimentOutlined,
+  RollbackOutlined,
+  StopOutlined,
+  ThunderboltOutlined,
+} from '@ant-design/icons'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  Alert,
+  App,
+  Button,
+  Card,
+  Checkbox,
+  Col,
+  Empty,
+  Flex,
+  Form,
+  Input,
+  InputNumber,
+  Radio,
+  Row,
+  Select,
+  Space,
+  Tag,
+  Typography,
+} from 'antd'
+import dayjs from 'dayjs'
+import { useState, type ReactNode } from 'react'
+import { cardKeys, collectCardTransactions, type CollectResult } from '../../api/cards'
+import { homeKeys } from '../../api/home'
+import {
+  SIM_MODES,
+  createSimTransaction,
+  getSimCards,
+  getSimMode,
+  getSimRecentApprovals,
+  setSimMode,
+  simKeys,
+  type SimModeRequest,
+  type SimServer,
+} from '../../api/sim'
+import { colors } from '../../app/theme'
+import { ErrorAlert } from '../../components/ErrorAlert'
+import { Money } from '../../components/Money'
+import { PageHeader } from '../../components/PageHeader'
+import { cardCompanyName } from '../../lib/codes'
+import { errorMessage } from '../../lib/errors'
+import { formatDateTime } from '../../lib/format'
+import { POLL_FAST_MS } from '../../lib/polling'
+
+// 외부 시스템 제어판(기획서 4장 SIM-01, 11장 발표 '사고가 나도 돈은 맞는다', 인터페이스 정의서 IF-SIM-001~004)
+// 모의 카드사·은행·ERP의 동작을 바꿔 장애를 일부러 만들고, 시연용 카드 사용·취소를 발생시킨다.
+// 모의 서버(/sim/**)를 바로 부른다. 배포 서버에서는 nginx 기본 인증으로 막혀 있다.
+// 현재 모드는 3초마다 다시 읽는다(팀 합의: 제어판 화면 3초 폴링).
+
+const SERVER_META: Record<SimServer, { title: string; icon: ReactNode }> = {
+  card: { title: '모의 카드사', icon: <CreditCardOutlined /> },
+  bank: { title: '모의 은행', icon: <BankOutlined /> },
+  erp: { title: '모의 ERP', icon: <CloudServerOutlined /> },
+}
+
+interface LogEntry {
+  at: string
+  text: string
+  tone: 'info' | 'success' | 'warning' | 'error'
+}
+
+/** 발표 장면 바로가기(기획서 11장) */
+const SCENES: { key: string; label: string; description: string; icon: ReactNode; server: SimServer; body: SimModeRequest }[] = [
+  {
+    key: 'bank-no-response',
+    label: '은행 무응답',
+    description: '이체가 처리 중 → 재조회로 완료. 두 번 나가지 않아요.',
+    icon: <StopOutlined />,
+    server: 'bank',
+    body: { mode: 'NO_RESPONSE' },
+  },
+  {
+    key: 'card-duplicate',
+    label: '카드사 중복 전달',
+    description: '같은 내역을 두 번 보내도 화면에는 한 건만 보여요.',
+    icon: <CopyOutlined />,
+    server: 'card',
+    body: { mode: 'DUPLICATE' },
+  },
+  {
+    key: 'card-wrong-bill',
+    label: '청구액 틀리게',
+    description: '모의카드사 A 청구액 +1,000원 → 마감 대사가 불일치를 잡아요.',
+    icon: <ExperimentOutlined />,
+    server: 'card',
+    body: { mode: 'WRONG_BILL', cardCompanyCode: 'C01', diffAmount: 1000 },
+  },
+  {
+    key: 'bank-record-diff',
+    label: '은행 기록 어긋나게',
+    description: '은행 일자별 내역 금액을 1원 바꿔 이체 대사가 불일치를 잡아요.',
+    icon: <ApiOutlined />,
+    server: 'bank',
+    body: { mode: 'BANK_RECORD_DIFF' },
+  },
+]
+
+export function SimulatorPage() {
+  const { message } = App.useApp()
+  const queryClient = useQueryClient()
+  const [log, setLog] = useState<LogEntry[]>([])
+  const addLog = (text: string, tone: LogEntry['tone'] = 'info') =>
+    setLog((prev) => [{ at: dayjs().format('HH:mm:ss'), text, tone }, ...prev].slice(0, 30))
+
+  const servers: SimServer[] = ['card', 'bank', 'erp']
+  const modes = useQueries({
+    queries: servers.map((s) => ({
+      queryKey: simKeys.mode(s),
+      queryFn: () => getSimMode(s),
+      refetchInterval: POLL_FAST_MS,
+    })),
+  })
+
+  const changeMode = useMutation({
+    mutationFn: ({ server, body }: { server: SimServer; body: SimModeRequest }) => setSimMode(server, body),
+    onSuccess: (res, { server }) => {
+      queryClient.setQueryData(simKeys.mode(server), res)
+      const label = SIM_MODES[server].find((m) => m.mode === res.mode)?.label ?? res.mode
+      addLog(`${SERVER_META[server].title} → ${label}`, res.mode === 'NORMAL' ? 'success' : 'warning')
+      message.success(`${SERVER_META[server].title}를 '${label}'(으)로 바꿨어요.`)
+    },
+    onError: (err, { server }) => {
+      addLog(`${SERVER_META[server].title} 모드 변경 실패: ${errorMessage(err)}`, 'error')
+      message.error(errorMessage(err))
+    },
+  })
+
+  const resetAll = async () => {
+    for (const s of servers) await changeMode.mutateAsync({ server: s, body: { mode: 'NORMAL' } }).catch(() => undefined)
+  }
+
+  const abnormal = modes.filter((m) => m.data && m.data.mode !== 'NORMAL').length
+
+  return (
+    <>
+      <PageHeader
+        title="외부 시스템 제어판"
+        description="모의 카드사·은행·ERP의 동작을 바꿔 장애를 일부러 만들고, 시연용 카드 사용을 발생시켜요."
+        extra={
+          <Button icon={<RollbackOutlined />} onClick={resetAll} disabled={abnormal === 0} loading={changeMode.isPending}>
+            모두 정상으로
+          </Button>
+        }
+      />
+      <Alert
+        type="warning"
+        showIcon
+        style={{ marginBottom: 16 }}
+        title="시연·테스트 전용 화면이에요."
+        description="실제 기관에는 없는 기능이에요. 배포 서버에서는 기본 인증(아이디·비밀번호)을 거쳐야 열려요."
+      />
+
+      {/* 발표 장면 바로가기 */}
+      <Card className="surface-card" title="발표 장면 바로가기" style={{ marginBottom: 16 }}>
+        <Row gutter={[12, 12]}>
+          {SCENES.map((scene) => {
+            const current = modes[servers.indexOf(scene.server)].data?.mode
+            const active = current === scene.body.mode
+            return (
+              <Col xs={24} sm={12} xl={6} key={scene.key}>
+                <div
+                  className="surface-card clickable"
+                  onClick={() => changeMode.mutate({ server: scene.server, body: scene.body })}
+                  style={{
+                    borderRadius: 12,
+                    padding: 16,
+                    height: '100%',
+                    background: active ? colors.warningSoft : '#fff',
+                    borderColor: active ? colors.warning : undefined,
+                  }}
+                >
+                  <Flex justify="space-between" align="center">
+                    <Flex align="center" gap={8}>
+                      <span style={{ color: active ? colors.warning : colors.primary, fontSize: 18 }}>{scene.icon}</span>
+                      <Typography.Text strong>{scene.label}</Typography.Text>
+                    </Flex>
+                    {active && <Tag color="orange">켜짐</Tag>}
+                  </Flex>
+                  <Typography.Paragraph type="secondary" style={{ margin: '8px 0 0', fontSize: 13 }}>
+                    {scene.description}
+                  </Typography.Paragraph>
+                </div>
+              </Col>
+            )
+          })}
+        </Row>
+      </Card>
+
+      {/* 서버별 모드 */}
+      <Row gutter={[16, 16]}>
+        {servers.map((server, i) => (
+          <Col xs={24} xl={8} key={server}>
+            <ModeCard
+              server={server}
+              query={modes[i]}
+              saving={changeMode.isPending && changeMode.variables?.server === server}
+              onApply={(body) => changeMode.mutate({ server, body })}
+            />
+          </Col>
+        ))}
+      </Row>
+
+      {/* 카드 사용·취소 발생 */}
+      <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
+        <Col xs={24} xl={16}>
+          <CardEventPanel
+            cardMode={modes[0].data?.mode}
+            onLog={addLog}
+            onCollected={() => {
+              queryClient.invalidateQueries({ queryKey: cardKeys.all })
+              queryClient.invalidateQueries({ queryKey: homeKeys.summary })
+            }}
+          />
+        </Col>
+        <Col xs={24} xl={8}>
+          <Card className="surface-card" title="이번 시연 기록" style={{ height: '100%' }}>
+            {log.length === 0 ? (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="모드를 바꾸거나 카드 사용을 발생시키면 여기에 남아요." />
+            ) : (
+              <Flex vertical gap={8} style={{ maxHeight: 420, overflow: 'auto' }}>
+                {log.map((l, idx) => (
+                  <Flex key={`${l.at}-${idx}`} gap={8} align="baseline">
+                    <span className="num" style={{ fontSize: 12, color: colors.muted, flexShrink: 0 }}>
+                      {l.at}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: 13,
+                        color:
+                          l.tone === 'error'
+                            ? colors.danger
+                            : l.tone === 'warning'
+                              ? colors.warning
+                              : l.tone === 'success'
+                                ? colors.success
+                                : colors.ink,
+                      }}
+                    >
+                      {l.text}
+                    </span>
+                  </Flex>
+                ))}
+              </Flex>
+            )}
+          </Card>
+        </Col>
+      </Row>
+    </>
+  )
+}
+
+// ── 서버 한 곳의 모드 ──────────────────────────────
+
+function ModeCard({
+  server,
+  query,
+  saving,
+  onApply,
+}: {
+  server: SimServer
+  query: { data?: { mode: string; delayMillis: number | null; changedAt: string }; isPending: boolean; isError: boolean; error: unknown }
+  saving: boolean
+  onApply: (body: SimModeRequest) => void
+}) {
+  const meta = SERVER_META[server]
+  const current = query.data?.mode
+  // 고르는 중이 아니면 서버의 현재 모드를 그대로 보여 준다(발표 장면 바로가기로 바뀌어도 맞춰짐)
+  const [draft, setDraft] = useState<string | undefined>()
+  const selected = draft ?? current
+  const setSelected = setDraft
+  const [delayMillis, setDelayMillis] = useState(5000)
+  const [cardCompanyCode, setCardCompanyCode] = useState('C01')
+  const [diffAmount, setDiffAmount] = useState(1000)
+  const [transferNo, setTransferNo] = useState('')
+  const apply = (body: SimModeRequest) => {
+    onApply(body)
+    setDraft(undefined)
+  }
+
+  const body: SimModeRequest = { mode: selected ?? 'NORMAL' }
+  if (selected === 'DELAY') body.delayMillis = delayMillis
+  if (selected === 'WRONG_BILL') Object.assign(body, { cardCompanyCode, diffAmount })
+  if (selected === 'BANK_RECORD_DIFF' && transferNo.trim()) body.transferNo = transferNo.trim()
+  const dirty = selected !== current || ['DELAY', 'WRONG_BILL', 'BANK_RECORD_DIFF'].includes(selected ?? '')
+
+  const currentLabel = SIM_MODES[server].find((m) => m.mode === current)?.label
+
+  return (
+    <Card
+      className="surface-card"
+      style={{ height: '100%', borderColor: current && current !== 'NORMAL' ? colors.warning : undefined }}
+      title={
+        <Flex align="center" gap={8}>
+          <span style={{ color: colors.primary }}>{meta.icon}</span>
+          {meta.title}
+        </Flex>
+      }
+      extra={current ? <Tag color={current === 'NORMAL' ? 'success' : 'orange'}>{currentLabel ?? current}</Tag> : null}
+    >
+      {query.isError ? (
+        <ErrorAlert error={query.error} />
+      ) : (
+        <>
+          <Radio.Group value={selected} onChange={(e) => setSelected(e.target.value)} style={{ width: '100%' }}>
+            <Flex vertical gap={10}>
+              {SIM_MODES[server].map((m) => (
+                <Radio key={m.mode} value={m.mode}>
+                  <div>
+                    <Typography.Text strong>{m.label}</Typography.Text>
+                    <div style={{ fontSize: 12, color: colors.muted }}>{m.description}</div>
+                  </div>
+                </Radio>
+              ))}
+            </Flex>
+          </Radio.Group>
+
+          {selected === 'DELAY' && (
+            <Form layout="vertical" style={{ marginTop: 12 }}>
+              <Form.Item label="응답 지연(밀리초)" style={{ marginBottom: 0 }}>
+                <InputNumber min={0} step={1000} value={delayMillis} onChange={(v) => setDelayMillis(v ?? 5000)} style={{ width: '100%' }} />
+              </Form.Item>
+            </Form>
+          )}
+          {selected === 'WRONG_BILL' && (
+            <Form layout="vertical" style={{ marginTop: 12 }}>
+              <Row gutter={8}>
+                <Col span={12}>
+                  <Form.Item label="대상 카드사" style={{ marginBottom: 0 }}>
+                    <Select
+                      value={cardCompanyCode}
+                      onChange={setCardCompanyCode}
+                      options={['C01', 'C02'].map((c) => ({ value: c, label: cardCompanyName(c) }))}
+                    />
+                  </Form.Item>
+                </Col>
+                <Col span={12}>
+                  <Form.Item label="차이 금액" style={{ marginBottom: 0 }}>
+                    <InputNumber value={diffAmount} onChange={(v) => setDiffAmount(v ?? 1000)} suffix="원" style={{ width: '100%' }} />
+                  </Form.Item>
+                </Col>
+              </Row>
+            </Form>
+          )}
+          {selected === 'BANK_RECORD_DIFF' && (
+            <Form layout="vertical" style={{ marginTop: 12 }}>
+              <Form.Item label="대상 이체번호(비우면 첫 이체)" style={{ marginBottom: 0 }}>
+                <Input value={transferNo} onChange={(e) => setTransferNo(e.target.value)} placeholder="PT20261208000001" />
+              </Form.Item>
+            </Form>
+          )}
+
+          <Flex justify="space-between" align="center" style={{ marginTop: 16 }}>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {query.data ? `바꾼 시각 ${formatDateTime(query.data.changedAt)}` : ''}
+            </Typography.Text>
+            <Button type="primary" disabled={!dirty || !selected} loading={saving} onClick={() => apply(body)}>
+              적용
+            </Button>
+          </Flex>
+        </>
+      )}
+    </Card>
+  )
+}
+
+// ── 카드 사용·취소 발생 ────────────────────────────
+
+const MERCHANT_PRESETS: { name: string; amount: number }[] = [
+  { name: '한식당 다온', amount: 33000 },
+  { name: '카페 온더코너', amount: 12500 },
+  { name: 'KTX 코레일', amount: 59800 },
+  { name: 'GS칼텍스 역삼주유소', amount: 70000 },
+]
+
+function CardEventPanel({
+  cardMode,
+  onLog,
+  onCollected,
+}: {
+  cardMode?: string
+  onLog: (text: string, tone?: LogEntry['tone']) => void
+  onCollected: () => void
+}) {
+  const { message } = App.useApp()
+  const queryClient = useQueryClient()
+  const cards = useQuery({ queryKey: simKeys.cards, queryFn: getSimCards })
+  const [cardRefNo, setCardRefNo] = useState<string>()
+  const [merchantName, setMerchantName] = useState(MERCHANT_PRESETS[0].name)
+  const [amount, setAmount] = useState<number | null>(MERCHANT_PRESETS[0].amount)
+  const [cancelApprovalNo, setCancelApprovalNo] = useState<string>()
+  const [autoCollect, setAutoCollect] = useState(true)
+  const [lastCollect, setLastCollect] = useState<CollectResult | null>(null)
+
+  const selectedCard = cardRefNo ?? cards.data?.[0]?.cardRefNo
+  const approvals = useQuery({
+    queryKey: simKeys.approvals(selectedCard),
+    queryFn: () => getSimRecentApprovals(selectedCard, 10),
+    enabled: !!selectedCard,
+  })
+
+  const collect = useMutation({
+    mutationFn: collectCardTransactions,
+    onSuccess: (res) => {
+      setLastCollect(res)
+      onLog(
+        `즉시 수신: 받은 ${res.receivedCount}건 · 새로 저장 ${res.savedCount}건 · 중복 건너뜀 ${res.duplicateCount}건`,
+        res.duplicateCount > 0 ? 'warning' : 'success',
+      )
+      onCollected()
+    },
+    onError: (err) => {
+      onLog(`즉시 수신 실패: ${errorMessage(err)}`, 'error')
+      message.error(errorMessage(err))
+    },
+  })
+
+  const create = useMutation({
+    mutationFn: createSimTransaction,
+    onSuccess: (item) => {
+      const card = cards.data?.find((c) => c.cardRefNo === item.cardRefNo)
+      onLog(
+        `${item.transactionType === 'CANCEL' ? '취소' : '카드 사용'} 발생: ${card?.holderName ?? ''} •••• ${item.cardNoLast4} · ${item.merchantName} · ${item.totalAmount.toLocaleString('ko-KR')}원 (승인번호 ${item.approvalNo})`,
+      )
+      queryClient.invalidateQueries({ queryKey: ['sim', 'approvals'] })
+      setCancelApprovalNo(undefined)
+      if (autoCollect) collect.mutate()
+      else message.success('모의 카드사에 내역을 만들었어요. [즉시 수신]을 누르면 우리 쪽으로 들어와요.')
+    },
+    onError: (err) => {
+      onLog(`발생 실패: ${errorMessage(err)}`, 'error')
+      message.error(errorMessage(err))
+    },
+  })
+
+  const cardOptions = (cards.data ?? []).map((c) => ({
+    value: c.cardRefNo,
+    label: `${c.holderName} · ${cardCompanyName(c.cardCompanyCode)} •••• ${c.cardNoLast4}`,
+  }))
+
+  return (
+    <Card
+      className="surface-card"
+      title="카드 사용 발생"
+      extra={
+        <Space>
+          {cardMode === 'DUPLICATE' && <Tag color="orange">카드사 중복 전달 켜짐</Tag>}
+          <Button icon={<DownloadOutlined />} loading={collect.isPending} onClick={() => collect.mutate()}>
+            즉시 수신
+          </Button>
+        </Space>
+      }
+    >
+      {cards.isError ? (
+        <ErrorAlert error={cards.error} />
+      ) : (
+        <>
+          <Typography.Paragraph type="secondary" style={{ fontSize: 13 }}>
+            직원이 카드를 쓴 것처럼 모의 카드사에 내역을 만들어요. 우리 쪽은 5분마다 받는데, 시연에서는 [즉시 수신]으로 바로 받아요.
+          </Typography.Paragraph>
+          <Form layout="vertical">
+            <Form.Item label="카드">
+              <Select value={selectedCard} onChange={setCardRefNo} options={cardOptions} loading={cards.isPending} />
+            </Form.Item>
+
+            <Row gutter={16}>
+              <Col xs={24} md={12}>
+                <Typography.Text strong>승인(카드 사용)</Typography.Text>
+                <Flex gap={6} wrap style={{ margin: '8px 0' }}>
+                  {MERCHANT_PRESETS.map((p) => (
+                    <Tag.CheckableTag
+                      key={p.name}
+                      checked={merchantName === p.name && amount === p.amount}
+                      onChange={() => {
+                        setMerchantName(p.name)
+                        setAmount(p.amount)
+                      }}
+                      style={{ border: `1px solid ${colors.border}`, marginInlineEnd: 0 }}
+                    >
+                      {p.name}
+                    </Tag.CheckableTag>
+                  ))}
+                </Flex>
+                <Form.Item label="가맹점" style={{ marginBottom: 12 }}>
+                  <Input value={merchantName} onChange={(e) => setMerchantName(e.target.value)} />
+                </Form.Item>
+                <Form.Item label="금액(부가세는 1/11로 계산)" style={{ marginBottom: 12 }}>
+                  <InputNumber
+                    value={amount}
+                    onChange={setAmount}
+                    min={1}
+                    step={1000}
+                    suffix="원"
+                    style={{ width: '100%' }}
+                    formatter={(v) => `${v}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
+                    parser={(v) => Number((v ?? '').replace(/,/g, ''))}
+                  />
+                </Form.Item>
+                <Button
+                  type="primary"
+                  icon={<ThunderboltOutlined />}
+                  block
+                  disabled={!selectedCard || !amount}
+                  loading={create.isPending && create.variables?.transactionType === 'APPROVAL'}
+                  onClick={() =>
+                    create.mutate({
+                      cardRefNo: selectedCard!,
+                      transactionType: 'APPROVAL',
+                      totalAmount: amount!,
+                      merchantName,
+                    })
+                  }
+                >
+                  카드 사용 발생
+                </Button>
+              </Col>
+              <Col xs={24} md={12}>
+                <Typography.Text strong>취소</Typography.Text>
+                <Form.Item label="취소할 최근 승인" style={{ margin: '8px 0 12px' }}>
+                  <Select
+                    value={cancelApprovalNo}
+                    onChange={setCancelApprovalNo}
+                    placeholder="승인 내역 선택"
+                    loading={approvals.isPending}
+                    notFoundContent="취소할 승인 내역이 없어요"
+                    options={(approvals.data ?? []).map((a) => ({
+                      value: a.approvalNo,
+                      label: `${dayjs(a.transactedAt).format('MM/DD HH:mm')} · ${a.merchantName} · ${a.totalAmount.toLocaleString('ko-KR')}원`,
+                    }))}
+                  />
+                </Form.Item>
+                <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
+                  결재 전 내역이 취소되면 승인 때 막히고(409), 이미 전표가 있으면 반대 분개가 만들어져요.
+                </Typography.Paragraph>
+                <Button
+                  danger
+                  block
+                  disabled={!selectedCard || !cancelApprovalNo}
+                  loading={create.isPending && create.variables?.transactionType === 'CANCEL'}
+                  onClick={() =>
+                    create.mutate({ cardRefNo: selectedCard!, transactionType: 'CANCEL', approvalNo: cancelApprovalNo })
+                  }
+                >
+                  취소 발생
+                </Button>
+              </Col>
+            </Row>
+            <Checkbox checked={autoCollect} onChange={(e) => setAutoCollect(e.target.checked)} style={{ marginTop: 16 }}>
+              발생시키고 바로 우리 쪽으로 수신하기
+            </Checkbox>
+          </Form>
+
+          {lastCollect && (
+            <Alert
+              style={{ marginTop: 16 }}
+              type={lastCollect.duplicateCount > 0 ? 'warning' : 'success'}
+              showIcon
+              title={
+                <span>
+                  카드사에서 <b>{lastCollect.receivedCount}건</b>을 받아 <b>{lastCollect.savedCount}건</b>을 새로 저장했어요.
+                  {lastCollect.duplicateCount > 0 && ` 같은 내역 ${lastCollect.duplicateCount}건은 건너뛰었어요.`}
+                </span>
+              }
+              description={
+                lastCollect.duplicateCount > 0
+                  ? '(카드사, 승인번호, 승인·취소 구분)이 같으면 한 번만 저장해요. 직원 화면에도 한 건만 보여요.'
+                  : `조회 구간 ${formatDateTime(lastCollect.requestedFrom)} ~ ${formatDateTime(lastCollect.requestedTo)}`
+              }
+            />
+          )}
+          {amount ? (
+            <Typography.Text type="secondary" style={{ display: 'block', marginTop: 8, fontSize: 12 }}>
+              공급가 <Money value={amount - Math.floor(amount / 11)} /> · 부가세 <Money value={Math.floor(amount / 11)} />
+            </Typography.Text>
+          ) : null}
+        </>
+      )}
+    </Card>
+  )
+}
