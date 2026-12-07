@@ -81,8 +81,9 @@ public class TransferPersistenceService {
     }
 
     @Transactional(readOnly = true)
-    public java.util.List<BankTransferRecord> findByProcessedAtRange(OffsetDateTime from, OffsetDateTime to) {
-        return mapper.findByProcessedAtRange(from, to);
+    public java.util.List<BankTransferRecord> findByProcessedAtRange(
+            OffsetDateTime from, OffsetDateTime to, String withdrawAccountNo) {
+        return mapper.findByProcessedAtRange(from, to, withdrawAccountNo);
     }
 
     private BankTransferRecord findExisting(String idempotencyKey, String transferNo) {

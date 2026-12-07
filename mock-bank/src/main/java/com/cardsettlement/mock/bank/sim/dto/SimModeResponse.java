@@ -1,15 +1,13 @@
 package com.cardsettlement.mock.bank.sim.dto;
 
-import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 
-import com.fasterxml.jackson.annotation.JsonInclude;
-
-@JsonInclude(JsonInclude.Include.NON_NULL)
+/**
+ * IF-SIM-001 GET/POST /sim/mode 응답 (v0.0.7).
+ */
 public record SimModeResponse(
+        String server,
         String mode,
-        int delayMs,
-        BigDecimal diffAmount,
-        String targetTransferNo,
-        OffsetDateTime updatedAt) {
+        Integer delayMillis,
+        OffsetDateTime changedAt) {
 }

@@ -87,17 +87,17 @@ public class BankTransferService {
     }
 
     /**
-     * IF-BANK-003: 일자별 이체 내역 조회 (KST processedAt 기준, 1-based 페이징).
+     * IF-BANK-003: 일자별 출금 계좌 이체 내역 조회 (v0.0.7: date, withdrawAccountNo 필수).
      */
     public com.cardsettlement.mock.bank.transfer.dto.BankTransferPageResponse inquireTransfersByDate(
-            String dateRaw, int page, int size) {
+            String dateRaw, String withdrawAccountNo) {
         if (dateRaw == null || !dateRaw.matches("\\d{4}-\\d{2}-\\d{2}")) {
             throw new BankApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST",
                     "date는 YYYY-MM-DD 형식이어야 합니다.");
         }
-        if (page < 1 || size < 1 || size > 1000) {
+        if (withdrawAccountNo == null || withdrawAccountNo.isBlank()) {
             throw new BankApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST",
-                    "page는 1 이상, size는 1~1000 범위여야 합니다.");
+                    "withdrawAccountNo가 필요합니다.");
         }
         java.time.LocalDate date;
         try {
@@ -110,24 +110,34 @@ public class BankTransferService {
         java.time.OffsetDateTime from = date.atStartOfDay().atOffset(kst);
         java.time.OffsetDateTime to = date.plusDays(1).atStartOfDay().atOffset(kst);
 
-        java.util.List<BankTransferRecord> all = persistenceService.findByProcessedAtRange(from, to);
+        java.util.List<BankTransferRecord> all =
+                persistenceService.findByProcessedAtRange(from, to, withdrawAccountNo.trim());
         SimModeRecord mode = simModeService.currentRecord();
 
-        int fromIdx = (page - 1) * size;
-        java.util.List<BankTransferResponse> items;
-        if (fromIdx >= all.size()) {
-            items = java.util.List.of();
-        } else {
-            int toIdx = Math.min(fromIdx + size, all.size());
-            items = all.subList(fromIdx, toIdx).stream()
-                    .map(r -> toInquiryResponse(r, mode))
-                    .toList();
-        }
-        return new com.cardsettlement.mock.bank.transfer.dto.BankTransferPageResponse(
-                date.toString(), page, size, all.size(), items);
+        java.util.List<com.cardsettlement.mock.bank.transfer.dto.BankTransferPageResponse.Item> items = all.stream()
+                .map(r -> new com.cardsettlement.mock.bank.transfer.dto.BankTransferPageResponse.Item(
+                        r.transferNo(),
+                        resolveInquiryAmount(r, mode),
+                        r.status(),
+                        r.depositAccountNo(),
+                        r.bankTransactionNo(),
+                        r.processedAt().withOffsetSameInstant(kst)))
+                .toList();
+        return new com.cardsettlement.mock.bank.transfer.dto.BankTransferPageResponse(date.toString(), items);
     }
 
     private BankTransferResponse toInquiryResponse(BankTransferRecord record, SimModeRecord mode) {
+        return new BankTransferResponse(
+                record.transferNo(),
+                record.status(),
+                resolveInquiryAmount(record, mode),
+                record.bankTransactionNo(),
+                record.resultCode(),
+                record.resultMessage(),
+                record.processedAt());
+    }
+
+    private java.math.BigDecimal resolveInquiryAmount(BankTransferRecord record, SimModeRecord mode) {
         java.math.BigDecimal amount = record.amount();
         if (mode.simMode() == SimMode.BANK_RECORD_DIFF
                 && mode.diffAmount() != null
@@ -142,14 +152,7 @@ public class BankTransferService {
                 }
             }
         }
-        return new BankTransferResponse(
-                record.transferNo(),
-                record.status(),
-                amount,
-                record.bankTransactionNo(),
-                record.resultCode(),
-                record.resultMessage(),
-                record.processedAt());
+        return amount;
     }
 
     private void sleepQuietly(int delayMs) {

@@ -106,6 +106,7 @@
         FROM bank_transfer
         WHERE processed_at &gt;= #{from}
           AND processed_at &lt; #{to}
+          AND withdraw_account_no = #{withdrawAccountNo}
         ORDER BY processed_at ASC, transfer_id ASC
     </select>
 

@@ -18,6 +18,8 @@ public interface CardTransactionMapper {
     CardRecord findActiveCard(@Param("cardCompanyCode") String cardCompanyCode,
                               @Param("cardRefNo") String cardRefNo);
 
+    CardRecord findActiveCardByRefNo(@Param("cardRefNo") String cardRefNo);
+
     List<CardRecord> findCards(@Param("cardCompanyCode") String cardCompanyCode);
 
     int insertIgnoreConflict(CardTransactionRecord record);
@@ -29,9 +31,9 @@ public interface CardTransactionMapper {
     List<CardTransactionRecord> findByRegisteredAtRange(@Param("from") OffsetDateTime from,
                                                         @Param("to") OffsetDateTime to);
 
-    List<RecentApprovalRow> findRecentUncanceledApprovals(@Param("cardCompanyCode") String cardCompanyCode,
-                                                          @Param("cardRefNo") String cardRefNo,
-                                                          @Param("limit") int limit);
+    List<CardTransactionRecord> findRecentUncanceledApprovals(@Param("cardCompanyCode") String cardCompanyCode,
+                                                              @Param("cardRefNo") String cardRefNo,
+                                                              @Param("limit") int limit);
 
     int countByKey(@Param("cardCompanyCode") String cardCompanyCode,
                    @Param("approvalNo") String approvalNo,

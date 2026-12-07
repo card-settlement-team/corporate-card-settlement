@@ -36,7 +36,6 @@ public class CardTransactionService {
     private static final int MAX_RECENT_LIMIT = 100;
     private static final String TYPE_APPROVAL = "APPROVAL";
     private static final String TYPE_CANCEL = "CANCEL";
-    private static final BigDecimal TEN = BigDecimal.TEN;
     private static final BigDecimal ELEVEN = new BigDecimal("11");
 
     private final CardTransactionMapper mapper;
@@ -109,25 +108,23 @@ public class CardTransactionService {
     }
 
     /**
-     * IF-SIM-003: 제어판용 카드 목록 조회 (카드사별 필터 지원).
+     * IF-SIM-003: 제어판용 카드 목록 조회 (v0.0.7).
      */
     @Transactional(readOnly = true)
     public SimCardListResponse getCards(String cardCompanyCode) {
         String filter = (cardCompanyCode == null || cardCompanyCode.isBlank()) ? null : cardCompanyCode.trim();
         List<SimCardListResponse.Item> items = mapper.findCards(filter).stream()
                 .map(c -> new SimCardListResponse.Item(
-                        c.cardCompanyCode(),
-                        c.cardCompanyName(),
                         c.cardRefNo(),
+                        c.cardCompanyCode(),
                         c.cardNoLast4(),
-                        c.holderName(),
-                        c.useYn()))
+                        c.holderName()))
                 .toList();
         return new SimCardListResponse(items);
     }
 
     /**
-     * IF-SIM-004: 제어판용 최근 미취소 승인 거래 조회 (카드사·카드 관리번호 필터 지원).
+     * IF-SIM-004: 제어판용 최근 미취소 승인 거래 조회 (거래 일시 최근 순, IF-CARD-001 items[] 동일 형식).
      */
     @Transactional(readOnly = true)
     public SimRecentTransactionResponse getRecentUncanceledApprovals(String cardCompanyCode, String cardRefNo, int limit) {
@@ -137,22 +134,10 @@ public class CardTransactionService {
         }
         String companyFilter = (cardCompanyCode == null || cardCompanyCode.isBlank()) ? null : cardCompanyCode.trim();
         String cardRefFilter = (cardRefNo == null || cardRefNo.isBlank()) ? null : cardRefNo.trim();
-        List<SimRecentTransactionResponse.Item> items =
+        List<CardTransactionItem> items =
                 mapper.findRecentUncanceledApprovals(companyFilter, cardRefFilter, limit).stream()
-                .map(r -> new SimRecentTransactionResponse.Item(
-                        r.cardCompanyCode(),
-                        r.cardCompanyName(),
-                        r.approvalNo(),
-                        r.cardRefNo(),
-                        r.cardNoLast4(),
-                        r.holderName(),
-                        r.transactedAt().withOffsetSameInstant(KST),
-                        r.totalAmount(),
-                        r.supplyAmount(),
-                        r.vatAmount(),
-                        r.merchantName(),
-                        r.registeredAt().withOffsetSameInstant(KST)))
-                .toList();
+                        .map(this::toItem)
+                        .toList();
         return new SimRecentTransactionResponse(items);
     }
 
@@ -160,11 +145,8 @@ public class CardTransactionService {
         if (request.totalAmount() == null) {
             throw new CardApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "승인 금액(totalAmount)이 필요합니다.");
         }
-        if (request.merchantName() == null || request.merchantName().isBlank()) {
-            throw new CardApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "가맹점명(merchantName)이 필요합니다.");
-        }
 
-        CardRecord card = mapper.findActiveCard(request.cardCompanyCode().trim(), request.cardRefNo().trim());
+        CardRecord card = resolveCard(request.cardCompanyCode(), request.cardRefNo());
         if (card == null) {
             throw new CardApiException(HttpStatus.NOT_FOUND, "CARD_NOT_FOUND", "등록된 카드를 찾을 수 없습니다.");
         }
@@ -173,9 +155,17 @@ public class CardTransactionService {
         BigDecimal supply;
         BigDecimal vat;
         if (request.supplyAmount() == null && request.vatAmount() == null) {
-            supply = total.multiply(TEN).divide(ELEVEN, 0, RoundingMode.HALF_UP);
-            vat = total.subtract(supply);
-        } else if (request.supplyAmount() != null && request.vatAmount() != null) {
+            // IF-SIM-002 v0.0.7: 부가세 = 총액의 1/11 절사, 공급가 = 총액 - 부가세
+            vat = total.divide(ELEVEN, 0, RoundingMode.DOWN);
+            supply = total.subtract(vat);
+        } else if (request.supplyAmount() == null) {
+            vat = request.vatAmount();
+            supply = total.subtract(vat);
+            if (supply.signum() < 0) {
+                throw new CardApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST",
+                        "vatAmount는 totalAmount를 초과할 수 없습니다.");
+            }
+        } else if (request.vatAmount() != null) {
             supply = request.supplyAmount();
             vat = request.vatAmount();
             if (total.compareTo(supply.add(vat)) != 0) {
@@ -184,14 +174,19 @@ public class CardTransactionService {
             }
         } else {
             throw new CardApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST",
-                    "supplyAmount와 vatAmount는 함께 지정하거나 모두 생략해야 합니다.");
+                    "supplyAmount를 지정할 때는 vatAmount도 함께 지정해야 합니다.");
         }
 
         OffsetDateTime registeredAt = OffsetDateTime.now(KST);
         OffsetDateTime transactedAt = request.transactedAt() != null
                 ? request.transactedAt().withOffsetSameInstant(KST)
                 : registeredAt;
-        String approvalNo = String.format("APP%08d", mapper.nextApprovalSeq());
+        String approvalNo = (request.approvalNo() != null && !request.approvalNo().isBlank())
+                ? request.approvalNo().trim()
+                : String.format("APP%08d", mapper.nextApprovalSeq());
+        String merchantName = (request.merchantName() != null && !request.merchantName().isBlank())
+                ? request.merchantName().trim()
+                : "모의가맹점";
 
         CardTransactionRecord record = new CardTransactionRecord(
                 null,
@@ -204,7 +199,7 @@ public class CardTransactionService {
                 total,
                 supply,
                 vat,
-                request.merchantName().trim(),
+                merchantName,
                 request.merchantBusinessNo(),
                 registeredAt);
 
@@ -222,14 +217,19 @@ public class CardTransactionService {
                     "취소할 원 승인번호(approvalNo)가 필요합니다.");
         }
 
-        String companyCode = request.cardCompanyCode().trim();
+        CardRecord card = resolveCard(request.cardCompanyCode(), request.cardRefNo());
+        if (card == null) {
+            throw new CardApiException(HttpStatus.NOT_FOUND, "CARD_NOT_FOUND", "등록된 카드를 찾을 수 없습니다.");
+        }
+
+        String companyCode = card.cardCompanyCode();
         String approvalNo = request.approvalNo().trim();
         CardTransactionRecord original = mapper.findByKey(companyCode, approvalNo, TYPE_APPROVAL);
         if (original == null) {
             throw new CardApiException(HttpStatus.NOT_FOUND, "APPROVAL_NOT_FOUND",
                     "원 승인 거래를 찾을 수 없습니다.");
         }
-        if (!original.cardRefNo().equals(request.cardRefNo().trim())) {
+        if (!original.cardRefNo().equals(card.cardRefNo())) {
             throw new CardApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST",
                     "원 승인 거래의 카드 정보와 일치하지 않습니다.");
         }
@@ -264,6 +264,14 @@ public class CardTransactionService {
                     "이미 취소된 승인 거래입니다.");
         }
         return toItem(cancelRecord);
+    }
+
+    private CardRecord resolveCard(String cardCompanyCode, String cardRefNo) {
+        String trimmedRef = cardRefNo.trim();
+        if (cardCompanyCode != null && !cardCompanyCode.isBlank()) {
+            return mapper.findActiveCard(cardCompanyCode.trim(), trimmedRef);
+        }
+        return mapper.findActiveCardByRefNo(trimmedRef);
     }
 
     private OffsetDateTime parseOffsetDateTime(String raw, String field) {

@@ -23,7 +23,6 @@ import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.web.util.UriComponentsBuilder;
 
 import com.cardsettlement.mock.card.bill.dto.CardBillDetailResponse;
 import com.cardsettlement.mock.card.bill.dto.CardBillResponse;
@@ -35,6 +34,7 @@ import com.cardsettlement.mock.card.transaction.dto.CardTransactionPage;
 import com.cardsettlement.mock.card.transaction.dto.SimCardListResponse;
 import com.cardsettlement.mock.card.transaction.dto.SimRecentTransactionResponse;
 import com.cardsettlement.mock.card.transaction.dto.SimTransactionRequest;
+import com.cardsettlement.mock.card.transaction.dto.SimTransactionResponse;
 import com.cardsettlement.mock.card.transaction.mapper.CardTransactionMapper;
 
 class CardTransactionIntegrationTest extends PostgresTestSupport {
@@ -53,22 +53,26 @@ class CardTransactionIntegrationTest extends PostgresTestSupport {
     @BeforeEach
     void cleanTransactions() {
         jdbcTemplate.update("DELETE FROM mock_card_transaction");
-        restTemplate.postForEntity("/sim/mode", new CardSimModeRequest("NORMAL", null, null, null), CardSimModeResponse.class);
+        restTemplate.postForEntity("/sim/mode", new CardSimModeRequest("NORMAL", null, null), CardSimModeResponse.class);
     }
 
     @AfterEach
     void resetMode() {
-        restTemplate.postForEntity("/sim/mode", new CardSimModeRequest("NORMAL", null, null, null), CardSimModeResponse.class);
+        restTemplate.postForEntity("/sim/mode", new CardSimModeRequest("NORMAL", null, null), CardSimModeResponse.class);
     }
 
     @Test
-    void seedsTenSharedCorporateCardsAndSupportsCompanyFilter() {
+    void seedsTenSharedCorporateCardsWithV007Last4AndSupportsCompanyFilter() {
         SimCardListResponse all = restTemplate.getForObject("/sim/cards", SimCardListResponse.class);
         assertThat(all.items()).hasSize(10);
         assertThat(all.items().get(0).cardRefNo()).isEqualTo("C01-0000000001");
-        assertThat(all.items().get(0).cardCompanyName()).isEqualTo("모의카드사 A");
+        assertThat(all.items().get(0).cardNoLast4()).isEqualTo("1001");
+        assertThat(all.items().get(6).cardRefNo()).isEqualTo("C01-0000000007");
+        assertThat(all.items().get(6).cardNoLast4()).isEqualTo("1007");
+        assertThat(all.items().get(7).cardRefNo()).isEqualTo("C02-0000000001");
+        assertThat(all.items().get(7).cardNoLast4()).isEqualTo("2001");
         assertThat(all.items().get(9).cardRefNo()).isEqualTo("C02-0000000003");
-        assertThat(all.items().get(9).cardCompanyName()).isEqualTo("모의카드사 B");
+        assertThat(all.items().get(9).cardNoLast4()).isEqualTo("2003");
 
         SimCardListResponse c01 = restTemplate.getForObject("/sim/cards?cardCompanyCode=C01", SimCardListResponse.class);
         SimCardListResponse c02 = restTemplate.getForObject("/sim/cards?cardCompanyCode=C02", SimCardListResponse.class);
@@ -77,28 +81,30 @@ class CardTransactionIntegrationTest extends PostgresTestSupport {
     }
 
     @Test
-    void createsApprovalAndCancelAndReflectsInBillsAndRecentApprovals() {
+    void createsApprovalWithoutCompanyCodeAndCancelAndReflectsInBillsAndRecentApprovals() {
         OffsetDateTime txTime = OffsetDateTime.parse("2026-12-05T12:00:00+09:00");
+        // v0.0.7 IF-SIM-002: cardCompanyCode 생략 가능, HTTP 200 + {"item": ...} 응답
         SimTransactionRequest approvalReq = new SimTransactionRequest(
-                "APPROVAL", "C01", "C01-0000000001", null,
-                new BigDecimal("55000"), null, null, "강남식당", "1234567890", txTime);
+                "APPROVAL", null, "C01-0000000007", null,
+                new BigDecimal("33000"), null, null, "한식당 다온", null, txTime);
 
-        ResponseEntity<CardTransactionItem> approvalResp =
-                restTemplate.postForEntity("/sim/transactions", approvalReq, CardTransactionItem.class);
-        assertThat(approvalResp.getStatusCode()).isEqualTo(HttpStatus.CREATED);
-        CardTransactionItem approved = approvalResp.getBody();
+        ResponseEntity<SimTransactionResponse> approvalResp =
+                restTemplate.postForEntity("/sim/transactions", approvalReq, SimTransactionResponse.class);
+        assertThat(approvalResp.getStatusCode()).isEqualTo(HttpStatus.OK);
+        CardTransactionItem approved = approvalResp.getBody().item();
         assertThat(approved).isNotNull();
+        assertThat(approved.cardCompanyCode()).isEqualTo("C01");
+        assertThat(approved.cardNoLast4()).isEqualTo("1007");
         assertThat(approved.approvalNo()).matches("APP\\d{8}");
-        assertThat(approved.totalAmount()).isEqualByComparingTo("55000");
-        assertThat(approved.supplyAmount()).isEqualByComparingTo("50000");
-        assertThat(approved.vatAmount()).isEqualByComparingTo("5000");
+        assertThat(approved.totalAmount()).isEqualByComparingTo("33000");
+        assertThat(approved.supplyAmount()).isEqualByComparingTo("30000");
+        assertThat(approved.vatAmount()).isEqualByComparingTo("3000");
         assertThat(approved.transactedAt()).isEqualTo(txTime);
-        assertThat(approved.registeredAt()).isNotNull();
 
         // 청구액 반영 확인
         CardBillResponse billsAfterApproval = restTemplate.getForObject("/bills?month=2026-12", CardBillResponse.class);
         assertThat(billsAfterApproval.items()).hasSize(1);
-        assertThat(billsAfterApproval.items().get(0).billTotalAmount()).isEqualByComparingTo("55000");
+        assertThat(billsAfterApproval.items().get(0).billTotalAmount()).isEqualByComparingTo("33000");
         assertThat(billsAfterApproval.items().get(0).billCount()).isEqualTo(1);
 
         // 최근 미취소 승인 거래 조회 (cardRefNo 필터 포함)
@@ -107,21 +113,21 @@ class CardTransactionIntegrationTest extends PostgresTestSupport {
         assertThat(recent.items().get(0).approvalNo()).isEqualTo(approved.approvalNo());
 
         SimRecentTransactionResponse byCard = restTemplate.getForObject(
-                "/sim/transactions?cardRefNo=C01-0000000001", SimRecentTransactionResponse.class);
+                "/sim/transactions?cardRefNo=C01-0000000007", SimRecentTransactionResponse.class);
         SimRecentTransactionResponse byOtherCard = restTemplate.getForObject(
                 "/sim/transactions?cardRefNo=C01-0000000002", SimRecentTransactionResponse.class);
         assertThat(byCard.items()).hasSize(1);
         assertThat(byOtherCard.items()).isEmpty();
 
-        // 전액 취소
+        // 전액 취소 (cardCompanyCode 생략)
         SimTransactionRequest cancelReq = new SimTransactionRequest(
-                "CANCEL", "C01", "C01-0000000001", approved.approvalNo(),
+                "CANCEL", null, "C01-0000000007", approved.approvalNo(),
                 null, null, null, null, null, OffsetDateTime.parse("2026-12-06T12:00:00+09:00"));
-        ResponseEntity<CardTransactionItem> cancelResp =
-                restTemplate.postForEntity("/sim/transactions", cancelReq, CardTransactionItem.class);
-        assertThat(cancelResp.getStatusCode()).isEqualTo(HttpStatus.CREATED);
-        assertThat(cancelResp.getBody().transactionType()).isEqualTo("CANCEL");
-        assertThat(cancelResp.getBody().totalAmount()).isEqualByComparingTo("55000");
+        ResponseEntity<SimTransactionResponse> cancelResp =
+                restTemplate.postForEntity("/sim/transactions", cancelReq, SimTransactionResponse.class);
+        assertThat(cancelResp.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(cancelResp.getBody().item().transactionType()).isEqualTo("CANCEL");
+        assertThat(cancelResp.getBody().item().totalAmount()).isEqualByComparingTo("33000");
 
         // 취소 후 청구 순액 0원, 미취소 승인 목록 0건
         CardBillResponse billsAfterCancel = restTemplate.getForObject("/bills?month=2026-12", CardBillResponse.class);
@@ -139,7 +145,7 @@ class CardTransactionIntegrationTest extends PostgresTestSupport {
                 new SimTransactionRequest("APPROVAL", "C01", "C01-0000000002", null,
                         new BigDecimal("110000"), new BigDecimal("100000"), new BigDecimal("10000"),
                         "오피스마트", null, OffsetDateTime.parse("2026-12-07T10:00:00+09:00")),
-                CardTransactionItem.class);
+                SimTransactionResponse.class).item();
 
         int threads = 5;
         ExecutorService pool = Executors.newFixedThreadPool(threads);
@@ -162,19 +168,19 @@ class CardTransactionIntegrationTest extends PostgresTestSupport {
         assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
         start.countDown();
 
-        int created = 0;
+        int okCount = 0;
         int conflicts = 0;
         for (Future<ResponseEntity<String>> f : futures) {
             int code = f.get(10, TimeUnit.SECONDS).getStatusCode().value();
-            if (code == 201) {
-                created++;
+            if (code == 200) {
+                okCount++;
             } else if (code == 409) {
                 conflicts++;
             }
         }
         pool.shutdownNow();
 
-        assertThat(created).isEqualTo(1);
+        assertThat(okCount).isEqualTo(1);
         assertThat(conflicts).isEqualTo(threads - 1);
         assertThat(transactionMapper.countByKey("C01", approved.approvalNo(), "CANCEL")).isEqualTo(1);
     }
@@ -184,8 +190,11 @@ class CardTransactionIntegrationTest extends PostgresTestSupport {
     void validatesApprovalAndCancelErrorCases() {
         CardTransactionItem approved = restTemplate.postForObject("/sim/transactions",
                 new SimTransactionRequest("APPROVAL", "C01", "C01-0000000001", null,
-                        new BigDecimal("50000"), null, null, "가맹점", null, null),
-                CardTransactionItem.class);
+                        new BigDecimal("10000"), null, null, "가맹점", null, null),
+                SimTransactionResponse.class).item();
+        // 10000 / 11 절사 = 909, 공급가 = 9091
+        assertThat(approved.vatAmount()).isEqualByComparingTo("909");
+        assertThat(approved.supplyAmount()).isEqualByComparingTo("9091");
 
         // 공급가 + 부가세 != 합계
         ResponseEntity<Map> sumMismatch = restTemplate.postForEntity("/sim/transactions",
@@ -209,7 +218,7 @@ class CardTransactionIntegrationTest extends PostgresTestSupport {
         // 부분 취소 거부
         ResponseEntity<Map> partialCancel = restTemplate.postForEntity("/sim/transactions",
                 new SimTransactionRequest("CANCEL", "C01", "C01-0000000001", approved.approvalNo(),
-                        new BigDecimal("10000"), null, null, null, null, null), Map.class);
+                        new BigDecimal("1000"), null, null, null, null, null), Map.class);
         assertThat(partialCancel.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
 
         // 없는 승인번호 취소
@@ -227,11 +236,11 @@ class CardTransactionIntegrationTest extends PostgresTestSupport {
         CardTransactionItem tx1 = restTemplate.postForObject("/sim/transactions",
                 new SimTransactionRequest("APPROVAL", "C01", "C01-0000000001", null,
                         new BigDecimal("20000"), null, null, "카페1", null, null),
-                CardTransactionItem.class);
+                SimTransactionResponse.class).item();
         CardTransactionItem tx2 = restTemplate.postForObject("/sim/transactions",
                 new SimTransactionRequest("APPROVAL", "C02", "C02-0000000001", null,
                         new BigDecimal("30000"), null, null, "카페2", null, null),
-                CardTransactionItem.class);
+                SimTransactionResponse.class).item();
         OffsetDateTime after = OffsetDateTime.now(KST).plusSeconds(2);
 
         String fromStr = before.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
@@ -252,7 +261,7 @@ class CardTransactionIntegrationTest extends PostgresTestSupport {
         assertThat(p1.items().get(0).approvalNo()).isEqualTo(tx1.approvalNo());
 
         // DUPLICATE 모드: 응답만 중복(totalCount=4), DB에는 각 1건만 유지
-        restTemplate.postForEntity("/sim/mode", new CardSimModeRequest("DUPLICATE", null, null, null), CardSimModeResponse.class);
+        restTemplate.postForEntity("/sim/mode", new CardSimModeRequest("DUPLICATE", null, null), CardSimModeResponse.class);
         CardTransactionPage dupPage = restTemplate.getForObject(
                 "/transactions?from={from}&to={to}&page={page}&size={size}",
                 CardTransactionPage.class, fromStr, toStr, 1, 1000);
@@ -268,15 +277,15 @@ class CardTransactionIntegrationTest extends PostgresTestSupport {
                 new SimTransactionRequest("APPROVAL", "C01", "C01-0000000001", null,
                         new BigDecimal("100000"), null, null, "상점A", null,
                         OffsetDateTime.parse("2026-12-03T11:00:00+09:00")),
-                CardTransactionItem.class);
+                SimTransactionResponse.class);
         restTemplate.postForObject("/sim/transactions",
                 new SimTransactionRequest("APPROVAL", "C01", "C01-0000000002", null,
                         new BigDecimal("200000"), null, null, "상점B", null,
                         OffsetDateTime.parse("2026-12-04T11:00:00+09:00")),
-                CardTransactionItem.class);
+                SimTransactionResponse.class);
 
         restTemplate.postForEntity("/sim/mode",
-                new CardSimModeRequest("WRONG_BILL", new BigDecimal("15000"), "C01", null),
+                new CardSimModeRequest("WRONG_BILL", new BigDecimal("15000"), "C01"),
                 CardSimModeResponse.class);
 
         CardBillResponse bill1 = restTemplate.getForObject("/bills?month=2026-12", CardBillResponse.class);
@@ -291,7 +300,7 @@ class CardTransactionIntegrationTest extends PostgresTestSupport {
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         assertThat(detailSum).isEqualByComparingTo("315000");
 
-        restTemplate.postForEntity("/sim/mode", new CardSimModeRequest("NORMAL", null, null, null), CardSimModeResponse.class);
+        restTemplate.postForEntity("/sim/mode", new CardSimModeRequest("NORMAL", null, null), CardSimModeResponse.class);
         CardBillResponse normalBill = restTemplate.getForObject("/bills?month=2026-12", CardBillResponse.class);
         assertThat(normalBill.items().get(0).billTotalAmount()).isEqualByComparingTo("300000");
     }

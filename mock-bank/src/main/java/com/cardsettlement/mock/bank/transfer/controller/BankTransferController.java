@@ -44,9 +44,8 @@ public class BankTransferController {
     @GetMapping
     public ResponseEntity<com.cardsettlement.mock.bank.transfer.dto.BankTransferPageResponse> inquireByDate(
             @org.springframework.web.bind.annotation.RequestParam String date,
-            @org.springframework.web.bind.annotation.RequestParam(defaultValue = "1") int page,
-            @org.springframework.web.bind.annotation.RequestParam(defaultValue = "1000") int size) {
-        return ResponseEntity.ok(transferService.inquireTransfersByDate(date, page, size));
+            @org.springframework.web.bind.annotation.RequestParam String withdrawAccountNo) {
+        return ResponseEntity.ok(transferService.inquireTransfersByDate(date, withdrawAccountNo));
     }
 
     @GetMapping("/{transferNo}")

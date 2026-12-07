@@ -5,6 +5,8 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Locale;
 
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,13 +21,23 @@ import com.cardsettlement.mock.card.sim.mapper.CardSimModeMapper;
 @Service
 public class CardSimModeService {
 
-    public static final BigDecimal DEFAULT_WRONG_BILL_DIFF = new BigDecimal("10000");
+    public static final String SERVER_NAME = "CARD";
+    public static final BigDecimal DEFAULT_WRONG_BILL_DIFF = new BigDecimal("1000");
     private static final ZoneOffset KST = ZoneOffset.ofHours(9);
 
     private final CardSimModeMapper mapper;
 
     public CardSimModeService(CardSimModeMapper mapper) {
         this.mapper = mapper;
+    }
+
+    /**
+     * IF-SIM-001 처리 규칙: 모의 서버 재시작 시 NORMAL로 초기화.
+     */
+    @EventListener(ApplicationReadyEvent.class)
+    @Transactional
+    public void resetToNormalOnStartup() {
+        mapper.updateCurrent(CardSimMode.NORMAL.name(), BigDecimal.ZERO, null, null, OffsetDateTime.now(KST));
     }
 
     @Transactional(readOnly = true)
@@ -36,8 +48,7 @@ public class CardSimModeService {
     @Transactional(readOnly = true)
     public CardSimModeResponse getMode() {
         CardSimModeRecord r = mapper.findCurrent();
-        return new CardSimModeResponse(
-                r.mode(), r.diffAmount(), r.targetCardCompanyCode(), r.targetApprovalNo(), r.updatedAt());
+        return new CardSimModeResponse(SERVER_NAME, r.mode(), null, r.updatedAt().withOffsetSameInstant(KST));
     }
 
     @Transactional
@@ -47,7 +58,7 @@ public class CardSimModeService {
 
         if (mode == CardSimMode.NORMAL || mode == CardSimMode.DUPLICATE) {
             mapper.updateCurrent(mode.name(), BigDecimal.ZERO, null, null, now);
-            return new CardSimModeResponse(mode.name(), BigDecimal.ZERO, null, null, now);
+            return new CardSimModeResponse(SERVER_NAME, mode.name(), null, now);
         }
 
         BigDecimal diff = request.diffAmount() != null ? request.diffAmount() : DEFAULT_WRONG_BILL_DIFF;
@@ -55,18 +66,17 @@ public class CardSimModeService {
             throw new CardApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST",
                     "WRONG_BILL 모드의 diffAmount는 0이 아니어야 합니다.");
         }
-        String targetCompany = normalizeBlank(request.targetCardCompanyCode());
-        String targetApproval = normalizeBlank(request.targetApprovalNo());
+        String targetCompany = normalizeBlank(request.cardCompanyCode());
 
-        mapper.updateCurrent(mode.name(), diff, targetCompany, targetApproval, now);
-        return new CardSimModeResponse(mode.name(), diff, targetCompany, targetApproval, now);
+        mapper.updateCurrent(mode.name(), diff, targetCompany, null, now);
+        return new CardSimModeResponse(SERVER_NAME, mode.name(), null, now);
     }
 
     private CardSimMode parseMode(String raw) {
         try {
             return CardSimMode.valueOf(raw.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
-            throw new CardApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST",
+            throw new CardApiException(HttpStatus.BAD_REQUEST, "INVALID_MODE",
                     "지원하지 않는 모드입니다. (NORMAL, WRONG_BILL, DUPLICATE)");
         }
     }

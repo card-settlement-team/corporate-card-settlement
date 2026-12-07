@@ -20,7 +20,8 @@ public interface BankTransferMapper {
     BankTransferRecord findByTransferNo(@Param("transferNo") String transferNo);
 
     List<BankTransferRecord> findByProcessedAtRange(@Param("from") OffsetDateTime from,
-                                                    @Param("to") OffsetDateTime to);
+                                                    @Param("to") OffsetDateTime to,
+                                                    @Param("withdrawAccountNo") String withdrawAccountNo);
 
     int countByTransferNo(@Param("transferNo") String transferNo);
 }

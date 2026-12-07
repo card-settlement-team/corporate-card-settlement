@@ -209,8 +209,10 @@ class BankTransferIntegrationTest extends PostgresTestSupport {
         ResponseEntity<SimModeResponse> modeResp = restTemplate.postForEntity(
                 "/sim/mode", new SimModeRequest("DELAY", 400), SimModeResponse.class);
         assertThat(modeResp.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(modeResp.getBody().server()).isEqualTo("BANK");
         assertThat(modeResp.getBody().mode()).isEqualTo("DELAY");
-        assertThat(modeResp.getBody().delayMs()).isEqualTo(400);
+        assertThat(modeResp.getBody().delayMillis()).isEqualTo(400);
+        assertThat(modeResp.getBody().changedAt()).isNotNull();
 
         BankTransferRequest request = sampleRequest("TRF-202612-DELAY-001", new BigDecimal("770000"));
         long startNanos = System.nanoTime();
@@ -286,7 +288,7 @@ class BankTransferIntegrationTest extends PostgresTestSupport {
         ResponseEntity<Map> invalid = restTemplate.postForEntity(
                 "/sim/mode", new SimModeRequest("UNKNOWN_MODE", 0), Map.class);
         assertThat(invalid.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
-        assertThat(invalid.getBody().get("code")).isEqualTo("INVALID_REQUEST");
+        assertThat(invalid.getBody().get("code")).isEqualTo("INVALID_MODE");
     }
 
     @Test
@@ -299,35 +301,38 @@ class BankTransferIntegrationTest extends PostgresTestSupport {
 
         String todayKst = java.time.LocalDate.now(java.time.ZoneOffset.ofHours(9)).toString();
         com.cardsettlement.mock.bank.transfer.dto.BankTransferPageResponse page = restTemplate.getForObject(
-                "/transfers?date={date}&page=1&size=100",
+                "/transfers?date={date}&withdrawAccountNo={acct}",
                 com.cardsettlement.mock.bank.transfer.dto.BankTransferPageResponse.class,
-                todayKst);
+                todayKst, "110-123-456789");
         assertThat(page.date()).isEqualTo(todayKst);
-        assertThat(page.items().stream().map(BankTransferResponse::transferNo)).contains(t1, t2);
+        assertThat(page.items().stream().map(com.cardsettlement.mock.bank.transfer.dto.BankTransferPageResponse.Item::transferNo))
+                .contains(t1, t2);
+        assertThat(page.items().get(0).depositAccountNo()).isEqualTo("110-200-300001");
 
         // 잘못된 날짜 형식 400
-        ResponseEntity<Map> badDate = restTemplate.getForEntity("/transfers?date=20261207", Map.class);
+        ResponseEntity<Map> badDate = restTemplate.getForEntity(
+                "/transfers?date=20261207&withdrawAccountNo=110-123-456789", Map.class);
         assertThat(badDate.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
 
-        // BANK_RECORD_DIFF 모드: t1만 +10,000원 차이로 응답 (반복 호출 시 누적 없음, IF-BANK-002/003 일치)
+        // BANK_RECORD_DIFF 모드 (v0.0.7: 기본 diffAmount=1원, transferNo 지정)
         restTemplate.postForEntity("/sim/mode",
-                new SimModeRequest("BANK_RECORD_DIFF", 0, new BigDecimal("10000"), t1),
+                new SimModeRequest("BANK_RECORD_DIFF", null, null, null, t1),
                 SimModeResponse.class);
 
         for (int i = 0; i < 2; i++) {
             BankTransferResponse inq1 = restTemplate.getForObject("/transfers/{no}", BankTransferResponse.class, t1);
             BankTransferResponse inq2 = restTemplate.getForObject("/transfers/{no}", BankTransferResponse.class, t2);
-            assertThat(inq1.amount()).isEqualByComparingTo("510000");
+            assertThat(inq1.amount()).isEqualByComparingTo("500001");
             assertThat(inq2.amount()).isEqualByComparingTo("300000");
         }
 
         com.cardsettlement.mock.bank.transfer.dto.BankTransferPageResponse diffPage = restTemplate.getForObject(
-                "/transfers?date={date}&page=1&size=100",
+                "/transfers?date={date}&withdrawAccountNo={acct}",
                 com.cardsettlement.mock.bank.transfer.dto.BankTransferPageResponse.class,
-                todayKst);
-        BankTransferResponse t1FromList = diffPage.items().stream()
+                todayKst, "110-123-456789");
+        com.cardsettlement.mock.bank.transfer.dto.BankTransferPageResponse.Item t1FromList = diffPage.items().stream()
                 .filter(item -> t1.equals(item.transferNo())).findFirst().orElseThrow();
-        assertThat(t1FromList.amount()).isEqualByComparingTo("510000");
+        assertThat(t1FromList.amount()).isEqualByComparingTo("500001");
 
         // NORMAL 복귀 시 원본 금액(500,000) 즉시 복원
         restTemplate.postForEntity("/sim/mode", new SimModeRequest("NORMAL", 0), SimModeResponse.class);

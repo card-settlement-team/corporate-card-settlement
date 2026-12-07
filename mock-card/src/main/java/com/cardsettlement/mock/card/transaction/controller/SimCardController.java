@@ -28,8 +28,10 @@ public class SimCardController {
     }
 
     @PostMapping("/transactions")
-    public ResponseEntity<CardTransactionItem> createTransaction(@Valid @RequestBody SimTransactionRequest request) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(transactionService.createTransaction(request));
+    public ResponseEntity<com.cardsettlement.mock.card.transaction.dto.SimTransactionResponse> createTransaction(
+            @Valid @RequestBody SimTransactionRequest request) {
+        return ResponseEntity.ok(new com.cardsettlement.mock.card.transaction.dto.SimTransactionResponse(
+                transactionService.createTransaction(request)));
     }
 
     @GetMapping("/cards")

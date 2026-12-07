@@ -22,6 +22,20 @@
           AND c.use_yn = 'Y'
     </select>
 
+    <select id="findActiveCardByRefNo" resultType="com.cardsettlement.mock.card.transaction.domain.CardRecord">
+        SELECT c.card_id,
+               c.card_company_code,
+               cc.card_company_name,
+               c.card_ref_no,
+               c.card_no_last4,
+               c.holder_name,
+               c.use_yn
+        FROM mock_card c
+        JOIN card_company cc ON cc.card_company_code = c.card_company_code
+        WHERE c.card_ref_no = #{cardRefNo}
+          AND c.use_yn = 'Y'
+    </select>
+
     <select id="findCards" resultType="com.cardsettlement.mock.card.transaction.domain.CardRecord">
         SELECT c.card_id,
                c.card_company_code,
@@ -110,24 +124,21 @@
         ORDER BY registered_at ASC, transaction_id ASC
     </select>
 
-    <select id="findRecentUncanceledApprovals" resultType="com.cardsettlement.mock.card.transaction.domain.RecentApprovalRow">
-        SELECT t.card_company_code,
-               cc.card_company_name,
+    <select id="findRecentUncanceledApprovals" resultType="com.cardsettlement.mock.card.transaction.domain.CardTransactionRecord">
+        SELECT t.transaction_id,
+               t.card_company_code,
                t.approval_no,
+               t.transaction_type,
                t.card_ref_no,
                t.card_no_last4,
-               c.holder_name,
                t.transacted_at,
                t.total_amount,
                t.supply_amount,
                t.vat_amount,
                t.merchant_name,
+               t.merchant_business_no,
                t.registered_at
         FROM mock_card_transaction t
-        JOIN card_company cc ON cc.card_company_code = t.card_company_code
-        LEFT JOIN mock_card c
-               ON c.card_company_code = t.card_company_code
-              AND c.card_ref_no = t.card_ref_no
         WHERE t.transaction_type = 'APPROVAL'
           AND NOT EXISTS (
               SELECT 1
@@ -142,7 +153,7 @@
         <if test="cardRefNo != null and cardRefNo != ''">
           AND t.card_ref_no = #{cardRefNo}
         </if>
-        ORDER BY t.registered_at DESC, t.transaction_id DESC
+        ORDER BY t.transacted_at DESC, t.transaction_id DESC
         LIMIT #{limit}
     </select>
 

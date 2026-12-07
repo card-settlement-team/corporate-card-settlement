@@ -38,7 +38,7 @@ class CardBillIntegrationTest extends PostgresTestSupport {
     @BeforeEach
     void seedTransactions() {
         jdbcTemplate.update("DELETE FROM mock_card_transaction");
-        restTemplate.postForEntity("/sim/mode", new CardSimModeRequest("NORMAL", null, null, null), CardSimModeResponse.class);
+        restTemplate.postForEntity("/sim/mode", new CardSimModeRequest("NORMAL", null, null), CardSimModeResponse.class);
 
         // 2026-12 C01: 승인 500,000 + 승인 300,000 - 취소 300,000 = 순액 500,000 (건수 1)
         insertTx("C01", "APP-C01-001", "APPROVAL", "CARD-C01-01", "1111",
@@ -59,7 +59,7 @@ class CardBillIntegrationTest extends PostgresTestSupport {
 
     @AfterEach
     void resetMode() {
-        restTemplate.postForEntity("/sim/mode", new CardSimModeRequest("NORMAL", null, null, null), CardSimModeResponse.class);
+        restTemplate.postForEntity("/sim/mode", new CardSimModeRequest("NORMAL", null, null), CardSimModeResponse.class);
     }
 
     @Test
@@ -134,11 +134,13 @@ class CardBillIntegrationTest extends PostgresTestSupport {
     void wrongBillModeIsConsistentAcrossTotalAndDetailsDoesNotAccumulateAndRestoresOnNormal() {
         ResponseEntity<CardSimModeResponse> modeResp = restTemplate.postForEntity(
                 "/sim/mode",
-                new CardSimModeRequest("WRONG_BILL", new BigDecimal("10000"), "C01", "APP-C01-001"),
+                new CardSimModeRequest("WRONG_BILL", new BigDecimal("10000"), "C01"),
                 CardSimModeResponse.class);
         assertThat(modeResp.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(modeResp.getBody().server()).isEqualTo("CARD");
         assertThat(modeResp.getBody().mode()).isEqualTo("WRONG_BILL");
-        assertThat(modeResp.getBody().diffAmount()).isEqualByComparingTo("10000");
+        assertThat(modeResp.getBody().delayMillis()).isNull();
+        assertThat(modeResp.getBody().changedAt()).isNotNull();
 
         // 반복 조회 3회에도 오류 금액이 누적되지 않음
         for (int i = 0; i < 3; i++) {
@@ -158,7 +160,7 @@ class CardBillIntegrationTest extends PostgresTestSupport {
         assertThat(targetLine.billedAmount()).isEqualByComparingTo("510000");
 
         // NORMAL 복귀 시 원본 청구 금액(500,000) 즉시 복원
-        restTemplate.postForEntity("/sim/mode", new CardSimModeRequest("NORMAL", null, null, null), CardSimModeResponse.class);
+        restTemplate.postForEntity("/sim/mode", new CardSimModeRequest("NORMAL", null, null), CardSimModeResponse.class);
         CardBillResponse restoredBills = restTemplate.getForObject("/bills?month=2026-12", CardBillResponse.class);
         CardBillDetailResponse restoredDetails = restTemplate.getForObject(
                 "/bills/details?month=2026-12&cardCompanyCode=C01&page=1&size=1000", CardBillDetailResponse.class);
@@ -169,7 +171,7 @@ class CardBillIntegrationTest extends PostgresTestSupport {
     @Test
     void wrongBillModeWithoutExplicitTargetAdjustsFirstApprovalConsistently() {
         restTemplate.postForEntity(
-                "/sim/mode", new CardSimModeRequest("WRONG_BILL", null, null, null), CardSimModeResponse.class);
+                "/sim/mode", new CardSimModeRequest("WRONG_BILL", null, null), CardSimModeResponse.class);
 
         CardBillResponse bills = restTemplate.getForObject("/bills?month=2026-12", CardBillResponse.class);
         CardBillDetailResponse c01Details = restTemplate.getForObject(
@@ -179,7 +181,7 @@ class CardBillIntegrationTest extends PostgresTestSupport {
 
         assertThat(bills.items().get(0).billTotalAmount()).isEqualByComparingTo(sumNet(c01Details.items()));
         assertThat(bills.items().get(1).billTotalAmount()).isEqualByComparingTo(sumNet(c02Details.items()));
-        assertThat(bills.items().get(0).billTotalAmount()).isEqualByComparingTo("510000");
+        assertThat(bills.items().get(0).billTotalAmount()).isEqualByComparingTo("501000");
         assertThat(bills.items().get(1).billTotalAmount()).isEqualByComparingTo("120000");
     }
 
@@ -196,12 +198,12 @@ class CardBillIntegrationTest extends PostgresTestSupport {
         assertThat(badPage.getBody().get("code")).isEqualTo("INVALID_REQUEST");
 
         ResponseEntity<Map> badMode = restTemplate.postForEntity(
-                "/sim/mode", new CardSimModeRequest("UNKNOWN_MODE", null, null, null), Map.class);
+                "/sim/mode", new CardSimModeRequest("UNKNOWN_MODE", null, null), Map.class);
         assertThat(badMode.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
-        assertThat(badMode.getBody().get("code")).isEqualTo("INVALID_REQUEST");
+        assertThat(badMode.getBody().get("code")).isEqualTo("INVALID_MODE");
 
         ResponseEntity<Map> fractionalDiff = restTemplate.postForEntity(
-                "/sim/mode", new CardSimModeRequest("WRONG_BILL", new BigDecimal("100.5"), null, null), Map.class);
+                "/sim/mode", new CardSimModeRequest("WRONG_BILL", new BigDecimal("100.5"), null), Map.class);
         assertThat(fractionalDiff.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(fractionalDiff.getBody().get("code")).isEqualTo("INVALID_REQUEST");
     }

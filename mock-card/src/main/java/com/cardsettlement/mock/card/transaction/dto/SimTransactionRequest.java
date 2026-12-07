@@ -10,11 +10,11 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 /**
- * IF-SIM-002 POST /sim/transactions 요청 (APPROVAL / CANCEL).
+ * IF-SIM-002 POST /sim/transactions 요청 (v0.0.7).
  */
 public record SimTransactionRequest(
         @NotBlank String transactionType,
-        @NotBlank @Size(max = 10) String cardCompanyCode,
+        @Size(max = 10) String cardCompanyCode,
         @NotBlank @Size(max = 20) String cardRefNo,
         @Size(max = 20) String approvalNo,
         @DecimalMin(value = "0", inclusive = false) @Digits(integer = 15, fraction = 0) BigDecimal totalAmount,
