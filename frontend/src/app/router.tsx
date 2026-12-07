@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { createBrowserRouter } from 'react-router-dom'
 import { RequireAuth, RequireRole } from '../auth/guards'
 import { AppLayout } from '../layouts/AppLayout'
+import { MembersPage } from '../pages/admin/MembersPage'
 import { SimulatorPage } from '../pages/admin/SimulatorPage'
 import { ApprovalsPage } from '../pages/approvals/ApprovalsPage'
 import { ClaimCreatePage, ClaimEditPage } from '../pages/claims/ClaimCreatePage'
@@ -28,6 +29,7 @@ const PAGES: Record<string, ReactNode> = {
   '/finance/reconciliations': <ReconciliationsPage />,
   '/finance/transfers': <TransfersPage />,
   '/admin/simulator': <SimulatorPage />,
+  '/admin/members': <MembersPage />,
 }
 
 const pageRoutes = MENU_GROUPS.flatMap((group) =>
