@@ -14,6 +14,7 @@ public enum ErrorCode {
     NOT_FOUND(HttpStatus.NOT_FOUND, "요청한 정보를 찾을 수 없습니다."),
     NOT_CLAIM_APPROVER(HttpStatus.FORBIDDEN, "이 결의의 결재자가 아닙니다."),
     SELF_APPROVAL_NOT_ALLOWED(HttpStatus.FORBIDDEN, "본인이 작성한 결의는 승인할 수 없습니다."),
+    SELF_ROLE_CHANGE_NOT_ALLOWED(HttpStatus.FORBIDDEN, "본인 권한은 변경할 수 없습니다."),
     CLAIM_NOT_FOUND(HttpStatus.NOT_FOUND, "결의를 찾을 수 없습니다."),
     RECON_RESULT_NOT_FOUND(HttpStatus.NOT_FOUND, "대사 결과가 없습니다."),
     TRANSFER_NOT_FOUND(HttpStatus.NOT_FOUND, "이체를 찾을 수 없습니다."),

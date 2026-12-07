@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cardsettlement.admin.mapper.AdminMapper">
+
+    <resultMap id="adminMemberRow" type="com.cardsettlement.admin.domain.AdminMemberRow">
+        <constructor>
+            <arg column="member_id" javaType="_long"/>
+            <arg column="login_id" javaType="string"/>
+            <arg column="member_name" javaType="string"/>
+            <arg column="department_code" javaType="string"/>
+            <arg column="position_name" javaType="string"/>
+            <arg column="is_manager" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="adminMemberRoleRow" type="com.cardsettlement.admin.domain.AdminMemberRoleRow">
+        <constructor>
+            <arg column="member_id" javaType="_long"/>
+            <arg column="role_code" javaType="string"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="adminTargetMember" type="com.cardsettlement.admin.domain.AdminTargetMember">
+        <constructor>
+            <arg column="member_id" javaType="_long"/>
+            <arg column="department_code" javaType="string"/>
+            <arg column="use_yn" javaType="string"/>
+            <arg column="is_manager" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <select id="countMembers" resultType="long">
+        /* AdminMapper.countMembers */
+        SELECT COUNT(*)
+          FROM member m
+         WHERE m.use_yn = 'Y'
+        <if test="departmentCode != null and departmentCode != ''">
+           AND m.department_code = #{departmentCode}
+        </if>
+    </select>
+
+    <select id="selectMembers" resultMap="adminMemberRow">
+        /* AdminMapper.selectMembers */
+        SELECT m.member_id,
+               m.login_id,
+               m.member_name,
+               m.department_code,
+               m.position_name,
+               CASE WHEN EXISTS (SELECT 1
+                                   FROM department d
+                                  WHERE d.manager_member_id = m.member_id
+                                    AND d.use_yn = 'Y')
+                    THEN 1 ELSE 0 END AS is_manager
+          FROM member m
+         WHERE m.use_yn = 'Y'
+        <if test="departmentCode != null and departmentCode != ''">
+           AND m.department_code = #{departmentCode}
+        </if>
+         ORDER BY m.department_code, m.member_id
+        OFFSET #{offset} ROWS FETCH NEXT #{size} ROWS ONLY
+    </select>
+
+    <select id="selectRolesByMemberIds" resultMap="adminMemberRoleRow">
+        /* AdminMapper.selectRolesByMemberIds */
+        SELECT member_id, role_code
+          FROM member_role
+         WHERE member_id IN
+        <foreach collection="memberIds" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+         ORDER BY member_id, role_code
+    </select>
+
+    <select id="selectTargetMember" resultMap="adminTargetMember">
+        /* AdminMapper.selectTargetMember */
+        SELECT m.member_id,
+               m.department_code,
+               m.use_yn,
+               CASE WHEN EXISTS (SELECT 1
+                                   FROM department d
+                                  WHERE d.manager_member_id = m.member_id
+                                    AND d.use_yn = 'Y')
+                    THEN 1 ELSE 0 END AS is_manager
+          FROM member m
+         WHERE m.member_id = #{memberId}
+    </select>
+
+    <select id="selectStoredRoles" resultType="string">
+        /* AdminMapper.selectStoredRoles */
+        SELECT role_code
+          FROM member_role
+         WHERE member_id = #{memberId}
+         ORDER BY role_code
+    </select>
+
+    <delete id="deleteMemberRoles">
+        /* AdminMapper.deleteMemberRoles */
+        DELETE FROM member_role
+         WHERE member_id = #{memberId}
+    </delete>
+
+    <insert id="insertMemberRole">
+        /* AdminMapper.insertMemberRole */
+        INSERT INTO member_role (member_id, role_code, created_by)
+        VALUES (#{memberId}, #{roleCode}, #{createdBy})
+    </insert>
+
+    <select id="existsActiveDepartment" resultType="boolean">
+        /* AdminMapper.existsActiveDepartment */
+        SELECT CASE WHEN EXISTS (SELECT 1
+                                   FROM department
+                                  WHERE department_code = #{departmentCode}
+                                    AND use_yn = 'Y')
+                    THEN 1 ELSE 0 END
+          FROM DUAL
+    </select>
+
+    <update id="updateDepartmentManager">
+        /* AdminMapper.updateDepartmentManager */
+        UPDATE department
+           SET manager_member_id = #{managerMemberId},
+               updated_at = SYSTIMESTAMP,
+               updated_by = #{updatedBy}
+         WHERE department_code = #{departmentCode}
+    </update>
+</mapper>
