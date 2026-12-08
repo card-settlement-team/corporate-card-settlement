@@ -18,6 +18,7 @@ import {
   Card,
   Checkbox,
   Col,
+  DatePicker,
   Empty,
   Flex,
   Form,
@@ -25,6 +26,7 @@ import {
   InputNumber,
   Radio,
   Row,
+  Segmented,
   Select,
   Space,
   Table,
@@ -32,7 +34,7 @@ import {
   Tooltip,
   Typography,
 } from 'antd'
-import dayjs from 'dayjs'
+import dayjs, { type Dayjs } from 'dayjs'
 import { useState, type ReactNode } from 'react'
 import { cardKeys, collectCardTransactions, type CollectResult } from '../../api/cards'
 import { homeKeys } from '../../api/home'
@@ -464,6 +466,22 @@ const MERCHANT_PRESETS: { name: string; amount: number }[] = [
   { name: 'GS칼텍스 역삼주유소', amount: 70000 },
 ]
 
+type WhenMode = 'NOW' | 'LAST_MONTH' | 'CUSTOM'
+
+/**
+ * 사용 일시. 월 마감은 지난달까지만 할 수 있어서(이번 달은 409), 마감·이체까지 이어 보이려면 지난달로 만든다.
+ * 지난달은 오늘과 같은 날짜(그 달에 없으면 말일)·같은 시각.
+ */
+function resolveWhen(mode: WhenMode, custom: Dayjs | null): Dayjs | null {
+  const now = dayjs()
+  if (mode === 'NOW') return null
+  if (mode === 'LAST_MONTH') {
+    const last = now.subtract(1, 'month')
+    return last.date(Math.min(now.date(), last.daysInMonth()))
+  }
+  return custom
+}
+
 function CardEventPanel({
   cardMode,
   onLog,
@@ -481,6 +499,9 @@ function CardEventPanel({
   const [amount, setAmount] = useState<number | null>(MERCHANT_PRESETS[0].amount)
   const [cancelApprovalNo, setCancelApprovalNo] = useState<string>()
   const [autoCollect, setAutoCollect] = useState(true)
+  const [whenMode, setWhenMode] = useState<WhenMode>('NOW')
+  const [customWhen, setCustomWhen] = useState<Dayjs | null>(() => dayjs().subtract(1, 'month').hour(12).minute(0).second(0))
+  const when = resolveWhen(whenMode, customWhen)
   const [lastCollect, setLastCollect] = useState<CollectResult | null>(null)
 
   const selectedCard = cardRefNo ?? cards.data?.[0]?.cardRefNo
@@ -496,7 +517,7 @@ function CardEventPanel({
       setLastCollect(res)
       onLog(
         `즉시 수신: 받은 ${res.receivedCount}건 · 새로 저장 ${res.savedCount}건 · 중복 건너뜀 ${res.duplicateCount}건`,
-        res.duplicateCount > 0 ? 'warning' : 'success',
+        res.duplicateCount > 0 && cardMode === 'DUPLICATE' ? 'warning' : 'success',
       )
       onCollected()
     },
@@ -510,8 +531,9 @@ function CardEventPanel({
     mutationFn: createSimTransaction,
     onSuccess: (item) => {
       const card = cards.data?.find((c) => c.cardRefNo === item.cardRefNo)
+      const at = dayjs(item.transactedAt)
       onLog(
-        `${item.transactionType === 'CANCEL' ? '취소' : '카드 사용'} 발생: ${card?.holderName ?? ''} •••• ${item.cardNoLast4} · ${item.merchantName} · ${item.totalAmount.toLocaleString('ko-KR')}원 (승인번호 ${item.approvalNo})`,
+        `${item.transactionType === 'CANCEL' ? '취소' : '카드 사용'} 발생: ${card?.holderName ?? ''} •••• ${item.cardNoLast4} · ${item.merchantName} · ${item.totalAmount.toLocaleString('ko-KR')}원 · ${at.format('MM/DD HH:mm')}${at.isSame(dayjs(), 'month') ? '' : ` (${at.format('M')}월)`} (승인번호 ${item.approvalNo})`,
       )
       queryClient.invalidateQueries({ queryKey: ['sim', 'approvals'] })
       setCancelApprovalNo(undefined)
@@ -575,6 +597,37 @@ function CardEventPanel({
                 <Form.Item label="가맹점" style={{ marginBottom: 12 }}>
                   <Input value={merchantName} onChange={(e) => setMerchantName(e.target.value)} />
                 </Form.Item>
+                <Form.Item
+                  label="사용 일시"
+                  style={{ marginBottom: 12 }}
+                  extra={
+                    when
+                      ? `${when.format('YYYY-MM-DD HH:mm')} · ${when.format('M')}월 전표가 되어 ${when.format('M')}월 마감·이체에 들어가요`
+                      : '이번 달 내역은 다음 달이 되어야 마감할 수 있어요. 마감·이체까지 보이려면 지난달로 만드세요.'
+                  }
+                >
+                  <Flex gap={8} wrap>
+                    <Segmented<WhenMode>
+                      value={whenMode}
+                      onChange={setWhenMode}
+                      options={[
+                        { value: 'NOW', label: '지금' },
+                        { value: 'LAST_MONTH', label: '지난달' },
+                        { value: 'CUSTOM', label: '직접 고르기' },
+                      ]}
+                    />
+                    {whenMode === 'CUSTOM' && (
+                      <DatePicker
+                        showTime={{ format: 'HH:mm' }}
+                        format="YYYY-MM-DD HH:mm"
+                        value={customWhen}
+                        onChange={setCustomWhen}
+                        allowClear={false}
+                        disabledDate={(d) => d.isAfter(dayjs(), 'day')}
+                      />
+                    )}
+                  </Flex>
+                </Form.Item>
                 <Form.Item label="금액(부가세는 1/11로 계산)" style={{ marginBottom: 12 }}>
                   <InputNumber
                     value={amount}
@@ -591,7 +644,7 @@ function CardEventPanel({
                   type="primary"
                   icon={<ThunderboltOutlined />}
                   block
-                  disabled={!selectedCard || !amount}
+                  disabled={!selectedCard || !amount || (whenMode === 'CUSTOM' && (!customWhen || customWhen.isAfter(dayjs())))}
                   loading={create.isPending && create.variables?.transactionType === 'APPROVAL'}
                   onClick={() =>
                     create.mutate({
@@ -599,6 +652,7 @@ function CardEventPanel({
                       transactionType: 'APPROVAL',
                       totalAmount: amount!,
                       merchantName,
+                      ...(when ? { transactedAt: when.format('YYYY-MM-DDTHH:mm:ssZ') } : {}),
                     })
                   }
                 >
@@ -644,16 +698,21 @@ function CardEventPanel({
           {lastCollect && (
             <Alert
               style={{ marginTop: 16 }}
-              type={lastCollect.duplicateCount > 0 ? 'warning' : 'success'}
+              // 수신은 빠짐이 없게 앞 구간과 겹쳐 다시 묻기 때문에 평소에도 '이미 받은 내역'이 섞여 온다.
+              // 경고색은 카드사 중복 전달 모드일 때만 쓴다(시연 장면과 평소를 구분).
+              type={lastCollect.duplicateCount > 0 && cardMode === 'DUPLICATE' ? 'warning' : 'success'}
               showIcon
               title={
                 <span>
                   카드사에서 <b>{lastCollect.receivedCount}건</b>을 받아 <b>{lastCollect.savedCount}건</b>을 새로 저장했어요.
-                  {lastCollect.duplicateCount > 0 && ` 같은 내역 ${lastCollect.duplicateCount}건은 건너뛰었어요.`}
+                  {lastCollect.duplicateCount > 0 &&
+                    (cardMode === 'DUPLICATE'
+                      ? ` 같은 내역 ${lastCollect.duplicateCount}건은 건너뛰었어요.`
+                      : ` 이미 받은 ${lastCollect.duplicateCount}건은 건너뛰었어요.`)}
                 </span>
               }
               description={
-                lastCollect.duplicateCount > 0
+                lastCollect.duplicateCount > 0 && cardMode === 'DUPLICATE'
                   ? '(카드사, 승인번호, 승인·취소 구분)이 같으면 한 번만 저장해요. 직원 화면에도 한 건만 보여요.'
                   : `조회 구간 ${formatDateTime(lastCollect.requestedFrom)} ~ ${formatDateTime(lastCollect.requestedTo)}`
               }
