@@ -20,6 +20,8 @@ public enum ErrorCode {
     CLAIM_NOT_FOUND(HttpStatus.NOT_FOUND, "결의를 찾을 수 없습니다."),
     RECON_RESULT_NOT_FOUND(HttpStatus.NOT_FOUND, "대사 결과가 없습니다."),
     TRANSFER_NOT_FOUND(HttpStatus.NOT_FOUND, "이체를 찾을 수 없습니다."),
+    JOURNAL_ENTRY_NOT_FOUND(HttpStatus.NOT_FOUND, "전표를 찾을 수 없습니다."),
+    METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "지원하지 않는 요청 방식입니다."),
     CLAIM_NOT_SUBMITTED(HttpStatus.CONFLICT, "이미 승인 또는 반려된 결의입니다."),
     CARD_TRANSACTION_ALREADY_CLAIMED(HttpStatus.CONFLICT, "이미 다른 결의에 담긴 카드 내역입니다."),
     CLAIM_NOT_EDITABLE(HttpStatus.CONFLICT, "상신했거나 승인된 결의는 수정할 수 없습니다."),
