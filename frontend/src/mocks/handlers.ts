@@ -12,6 +12,7 @@ import type {
 import { MOCK_PASSWORD, MOCK_USERS, homeSummaryFor, type MockUser } from './data'
 import {
   ACCOUNT_CODES,
+  departmentName,
   ADMIN_MEMBERS,
   memberRoles,
   DEPARTMENTS,
@@ -37,7 +38,7 @@ import {
 } from './db'
 import { allocationResult, cardBillRecon, closingState, homeClosingInfo, startClosing } from './closing'
 import { addAudit, auditHistories, loginState, recordLoginFailure, resetLoginFailure } from './accounts'
-import { chargeBudgetForClaim } from './budget'
+import { budgets, chargeBudgetForClaim, transferBudget } from './budget'
 import { journalById, journalsFor } from './ledger'
 import { simModes } from './sim'
 import {
@@ -835,6 +836,46 @@ export const handlers = [
       actorLoginId: user.loginId,
     })
     return HttpResponse.json({ departmentCode: dept.departmentCode, managerMemberId: member.memberId })
+  }),
+
+  // ── 부서 예산 (API-BUD-001·002) ──
+  http.get('/api/budgets', async ({ request }) => {
+    await delay(200)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('FINANCE')) return forbidden()
+    const month = new URL(request.url).searchParams.get('month') ?? ''
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+      return error(400, 'INVALID_REQUEST', '입력값을 확인해 주세요.', [{ field: 'month', message: 'YYYY-MM 형식으로 입력해 주세요.' }])
+    }
+    const items = budgets
+      .filter((b) => b.month === month)
+      .sort((a, b) => a.departmentCode.localeCompare(b.departmentCode))
+      .map((b) => ({
+        departmentCode: b.departmentCode,
+        departmentName: departmentName(b.departmentCode),
+        budgetAmount: b.budgetAmount,
+        usedAmount: b.usedAmount,
+        balanceAmount: b.balanceAmount,
+      }))
+    return HttpResponse.json({ items })
+  }),
+
+  http.post('/api/budget-transfers', async ({ request }) => {
+    await delay(400)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('FINANCE')) return forbidden()
+    const bodyText = await request.text()
+    return withIdempotency(request, user, '/api/budget-transfers', bodyText, () => {
+      const result = transferBudget(JSON.parse(bodyText || '{}'), user.loginId)
+      if (result.ok) {
+        const { ok: _ok, ...body } = result
+        return HttpResponse.json(body, { status: 201 })
+      }
+      if ('field' in result) return error(400, 'INVALID_REQUEST', '입력값을 확인해 주세요.', [{ field: result.field, message: result.message }])
+      return error(result.status, result.code, result.message)
+    })
   }),
 
   // API-ADM-004 잠금 해제(DEC-47). 멱등키 없음: 두 번째는 409 ACCOUNT_NOT_LOCKED

@@ -2,6 +2,7 @@ import {
   AuditOutlined,
   BankOutlined,
   CalendarOutlined,
+  CloudUploadOutlined,
   ControlOutlined,
   CreditCardOutlined,
   FileAddOutlined,
@@ -10,6 +11,7 @@ import {
   HomeOutlined,
   ReconciliationOutlined,
   TeamOutlined,
+  WalletOutlined,
 } from '@ant-design/icons'
 import type { ReactNode } from 'react'
 import type { Role } from '../api/types'
@@ -105,7 +107,19 @@ export const MENU_GROUPS: MenuGroup[] = [
         path: '/finance/transfers',
         label: '카드 대금 이체',
         icon: <BankOutlined />,
-        apis: ['API-PAY-001', 'API-PAY-002', 'API-PAY-003', 'API-PAY-004', 'API-PAY-005'],
+        apis: ['API-PAY-001', 'API-PAY-002', 'API-PAY-003', 'API-PAY-004', 'API-PAY-005', 'API-PAY-006'],
+      },
+      {
+        path: '/finance/budgets',
+        label: '부서 예산',
+        icon: <WalletOutlined />,
+        apis: ['API-BUD-001', 'API-BUD-002'],
+      },
+      {
+        path: '/finance/erp-outbox',
+        label: 'ERP 전송 현황',
+        icon: <CloudUploadOutlined />,
+        apis: ['API-ERP-001'],
       },
     ],
   },
@@ -118,7 +132,7 @@ export const MENU_GROUPS: MenuGroup[] = [
         path: '/admin/members',
         label: '사용자·권한',
         icon: <TeamOutlined />,
-        apis: ['API-ADM-001', 'API-ADM-002', 'API-ADM-003'],
+        apis: ['API-ADM-001', 'API-ADM-002', 'API-ADM-003', 'API-ADM-004', 'API-ADM-005'],
       },
       {
         path: '/admin/simulator',

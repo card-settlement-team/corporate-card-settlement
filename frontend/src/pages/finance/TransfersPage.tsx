@@ -363,7 +363,7 @@ function RegisterModal({
       cancelButtonProps={{ disabled: execute.isPending }}
       onOk={() => execute.mutate()}
       onCancel={onClose}
-      maskClosable={!execute.isPending}
+      mask={{ closable: !execute.isPending }}
       closable={!execute.isPending}
     >
       <Typography.Paragraph>
@@ -642,7 +642,7 @@ function ApproveModal({ transfer: t, onClose, onFinished }: { transfer: Transfer
       cancelButtonProps={{ disabled: approve.isPending }}
       onOk={() => approve.mutate()}
       onCancel={onClose}
-      maskClosable={!approve.isPending}
+      mask={{ closable: !approve.isPending }}
       closable={!approve.isPending}
     >
       <Descriptions
