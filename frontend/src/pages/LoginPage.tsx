@@ -4,6 +4,7 @@ import { Alert, Button, Card, Flex, Form, Input, Typography } from 'antd'
 import { lazy, Suspense, useState } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { login } from '../api/auth'
+import { ApiError } from '../api/client'
 import type { LoginRequest } from '../api/types'
 import { colors } from '../app/theme'
 import { consumeLogoutReason, saveSession, useSession } from '../auth/session'
@@ -62,7 +63,19 @@ export function LoginPage() {
             style={{ marginBottom: 16 }}
           />
         )}
-        <ErrorAlert error={mutation.error} style={{ marginBottom: 16 }} />
+        {mutation.error instanceof ApiError && mutation.error.code === 'ACCOUNT_LOCKED' ? (
+          // 5회 실패 잠금(DEC-47): 비밀번호를 다시 넣어도 소용없으니 관리자에게 해제를 요청하도록 안내
+          <Alert
+            type="warning"
+            showIcon
+            icon={<LockOutlined />}
+            title={mutation.error.message}
+            description="관리자가 사용자·권한 화면에서 잠금을 풀면 다시 로그인할 수 있어요."
+            style={{ marginBottom: 16 }}
+          />
+        ) : (
+          <ErrorAlert error={mutation.error} style={{ marginBottom: 16 }} />
+        )}
 
         <Form<LoginRequest>
           form={form}

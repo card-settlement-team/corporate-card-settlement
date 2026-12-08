@@ -36,6 +36,8 @@ import {
   type MockClaim,
 } from './db'
 import { allocationResult, cardBillRecon, closingState, homeClosingInfo, startClosing } from './closing'
+import { loginState, recordLoginFailure, resetLoginFailure } from './accounts'
+import { chargeBudgetForClaim } from './budget'
 import { journalById, journalsFor } from './ledger'
 import { simModes } from './sim'
 import {
@@ -165,9 +167,14 @@ export const handlers = [
     await delay(300)
     const body = (await request.json()) as LoginRequest
     const user = MOCK_USERS.find((u) => u.loginId === body.loginId)
-    if (!user || body.password !== MOCK_PASSWORD) {
-      return error(401, 'LOGIN_FAILED', '아이디 또는 비밀번호가 올바르지 않습니다.')
+    // 검사 순서(DEC-47): 사용자 없음 → LOGIN_FAILED(횟수 안 셈) → 잠김 → ACCOUNT_LOCKED(비밀번호 안 봄) → 틀림 → 횟수 +1
+    if (!user) return error(401, 'LOGIN_FAILED', '아이디 또는 비밀번호가 올바르지 않습니다.')
+    const locked = () => error(401, 'ACCOUNT_LOCKED', '로그인 5회 실패로 잠긴 계정입니다. 관리자에게 잠금 해제를 요청해 주세요.')
+    if (loginState(user.id).lockedAt) return locked()
+    if (body.password !== MOCK_PASSWORD) {
+      return recordLoginFailure(user) ? locked() : error(401, 'LOGIN_FAILED', '아이디 또는 비밀번호가 올바르지 않습니다.')
     }
+    resetLoginFailure(user.id)
     const { loginId: _loginId, ...loginUser } = user
     const res: LoginResponse = { accessToken: `${TOKEN_PREFIX}${user.id}`, expiresIn: 7200, user: loginUser }
     return HttpResponse.json(res)
@@ -474,6 +481,9 @@ export const handlers = [
     if (hasCanceled) {
       return error(409, 'CLAIM_HAS_CANCELED_TRANSACTION', '취소된 카드 내역이 담겨 있습니다. 반려 후 수정해 주세요.')
     }
+    // 예산 차감(DEC-46). 실패하면 승인 전체가 취소되고 결의는 상신 상태로 남는다
+    const charged = chargeBudgetForClaim(claim)
+    if (!charged.ok) return error(charged.status, charged.code, charged.message)
     const decidedAt = now()
     claim.claimStatus = 'APPROVED'
     claim.decidedAt = decidedAt

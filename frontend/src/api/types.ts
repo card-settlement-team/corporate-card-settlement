@@ -360,7 +360,7 @@ export interface ReconResult {
   items: ReconItem[]
 }
 
-// ── 카드 대금 이체 (API-PAY-001~005) ──────────────────
+// ── 카드 대금 이체 (API-PAY-001~006) ──────────────────
 
 export interface Transfer {
   transferNo: string
@@ -445,7 +445,7 @@ export interface HomeSummary {
   reconMismatchCount: number | null
 }
 
-// ── 관리 (API-ADM-001~003) ────────────────────────────
+// ── 관리 (API-ADM-001~005) ────────────────────────────
 
 export interface MemberAdminItem {
   memberId: number
@@ -456,4 +456,77 @@ export interface MemberAdminItem {
   roles: Role[]
   /** 부서장 여부 */
   manager: boolean
+  // ↓ 로그인 실패 잠금(v0.0.12, DEC-47, 백엔드 V8). V8 전 서버는 보내지 않는다
+  /** 로그인 5회 실패로 잠김. 해제는 API-ADM-004 */
+  locked?: boolean
+  /** 연속 로그인 실패 횟수(0~5) */
+  loginFailCount?: number
+}
+
+/** API-ADM-004 잠금 해제 응답 */
+export interface UnlockResponse {
+  memberId: number
+  locked: boolean
+  loginFailCount: number
+}
+
+export type MemberAuditEvent = 'ROLE_CHANGE' | 'MANAGER_CHANGE' | 'ACCOUNT_LOCK' | 'ACCOUNT_UNLOCK'
+
+/** API-ADM-005 사용자 감사 이력 한 줄 */
+export interface MemberAuditHistory {
+  auditHistoryId: number
+  eventType: MemberAuditEvent
+  /** MANAGER_CHANGE는 새 부서장 */
+  targetMemberId: number
+  targetLoginId: string
+  targetName: string
+  /** MANAGER_CHANGE만 */
+  departmentCode: string | null
+  /** ROLE_CHANGE: 권한 코드 쉼표. MANAGER_CHANGE: 이전 부서장 memberId. 잠금·해제: UNLOCKED/LOCKED */
+  beforeValue: string | null
+  afterValue: string | null
+  /** 변경한 관리자 loginId. 로그인 실패 잠금은 SYSTEM */
+  actorLoginId: string
+  occurredAt: IsoDateTime
+}
+
+// ── 부서 예산 (API-BUD-001·002, 선택) ─────────────────
+
+export interface BudgetItem {
+  departmentCode: string
+  departmentName: string
+  /** 처음 배정액(바뀌지 않음) */
+  budgetAmount: number
+  /** 승인 차감 − 반대 분개 복원(DEC-46, 백엔드 V10). V10 전 서버는 보내지 않는다 */
+  usedAmount?: number
+  balanceAmount: number
+}
+
+export interface BudgetTransferRequest {
+  month: YearMonth
+  fromDepartmentCode: string
+  toDepartmentCode: string
+  amount: number
+}
+
+export interface BudgetTransferResponse {
+  budgetTransferId: number
+  /** 이동 후 보내는 부서 잔액 */
+  fromBalanceAmount: number
+  /** 이동 후 받는 부서 잔액 */
+  toBalanceAmount: number
+}
+
+// ── ERP 전송 현황 (API-ERP-001, 선택) ──────────────────
+
+export interface ErpOutboxItem {
+  entryNo: string
+  sendStatus: OutboxStatus
+  retryCount: number
+  sentAt: IsoDateTime | null
+  lastErrorMessage: string | null
+  /** 전표 상세(API-LED-002)로 이동 */
+  journalEntryId: number
+  /** RETRY_WAIT일 때 다음 전송 시각 */
+  nextRetryAt: IsoDateTime | null
 }
