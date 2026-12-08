@@ -2,7 +2,32 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.cardsettlement.auth.mapper.AuthMapper">
 
-    <select id="findByLoginId" resultType="com.cardsettlement.auth.domain.MemberAuthRow">
+    <resultMap id="memberAuthRow" type="com.cardsettlement.auth.domain.MemberAuthRow">
+        <constructor>
+            <arg column="member_id" javaType="java.lang.Long"/>
+            <arg column="login_id" javaType="string"/>
+            <arg column="password_hash" javaType="string"/>
+            <arg column="member_name" javaType="string"/>
+            <arg column="department_code" javaType="string"/>
+            <arg column="department_name" javaType="string"/>
+            <arg column="position_name" javaType="string"/>
+            <arg column="use_yn" javaType="string"/>
+            <arg column="department_manager" javaType="_boolean"/>
+            <arg column="login_fail_count" javaType="_int"/>
+            <arg column="locked_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="memberLockState" type="com.cardsettlement.auth.domain.MemberLockState">
+        <constructor>
+            <arg column="member_id" javaType="_long"/>
+            <arg column="login_fail_count" javaType="_int"/>
+            <arg column="locked_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <select id="findByLoginId" resultMap="memberAuthRow">
+        /* AuthMapper.findByLoginId */
         SELECT m.member_id,
                m.login_id,
                m.password_hash,
@@ -11,13 +36,16 @@
                d.department_name,
                m.position_name,
                m.use_yn,
-               CASE WHEN d.manager_member_id = m.member_id THEN 1 ELSE 0 END AS department_manager
+               CASE WHEN d.manager_member_id = m.member_id THEN 1 ELSE 0 END AS department_manager,
+               m.login_fail_count,
+               m.locked_at
         FROM member m
         JOIN department d ON d.department_code = m.department_code
         WHERE m.login_id = #{loginId}
     </select>
 
-    <select id="findByMemberId" resultType="com.cardsettlement.auth.domain.MemberAuthRow">
+    <select id="findByMemberId" resultMap="memberAuthRow">
+        /* AuthMapper.findByMemberId */
         SELECT m.member_id,
                m.login_id,
                m.password_hash,
@@ -26,17 +54,59 @@
                d.department_name,
                m.position_name,
                m.use_yn,
-               CASE WHEN d.manager_member_id = m.member_id THEN 1 ELSE 0 END AS department_manager
+               CASE WHEN d.manager_member_id = m.member_id THEN 1 ELSE 0 END AS department_manager,
+               m.login_fail_count,
+               m.locked_at
         FROM member m
         JOIN department d ON d.department_code = m.department_code
         WHERE m.member_id = #{memberId}
     </select>
 
     <select id="findRolesByMemberId" resultType="string">
+        /* AuthMapper.findRolesByMemberId */
         SELECT role_code
         FROM member_role
         WHERE member_id = #{memberId}
         ORDER BY role_code
     </select>
+
+    <select id="selectLockStateForUpdate" resultMap="memberLockState">
+        /* AuthMapper.selectLockStateForUpdate */
+        SELECT member_id,
+               login_fail_count,
+               locked_at
+          FROM member
+         WHERE member_id = #{memberId}
+           FOR UPDATE
+    </select>
+
+    <update id="updateLoginFailure">
+        /* AuthMapper.updateLoginFailure */
+        UPDATE member
+           SET login_fail_count = #{loginFailCount},
+               locked_at = #{lockedAt},
+               updated_at = #{updatedAt},
+               updated_by = #{updatedBy}
+         WHERE member_id = #{memberId}
+    </update>
+
+    <update id="resetLoginFailCount">
+        /* AuthMapper.resetLoginFailCount */
+        UPDATE member
+           SET login_fail_count = 0,
+               updated_at = #{updatedAt},
+               updated_by = #{updatedBy}
+         WHERE member_id = #{memberId}
+    </update>
+
+    <insert id="insertAccountLockAudit">
+        /* AuthMapper.insertAccountLockAudit */
+        INSERT INTO member_audit_history (
+               audit_history_id, event_type, target_member_id, department_code,
+               before_value, after_value, occurred_at, created_at, created_by)
+        VALUES (
+               seq_member_audit_history.NEXTVAL, 'ACCOUNT_LOCK', #{targetMemberId}, NULL,
+               'UNLOCKED', 'LOCKED', #{occurredAt}, #{occurredAt}, 'SYSTEM')
+    </insert>
 
 </mapper>

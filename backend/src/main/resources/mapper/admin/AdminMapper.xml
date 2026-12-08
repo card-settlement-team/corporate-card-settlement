@@ -10,6 +10,8 @@
             <arg column="department_code" javaType="string"/>
             <arg column="position_name" javaType="string"/>
             <arg column="is_manager" javaType="_boolean"/>
+            <arg column="locked" javaType="_boolean"/>
+            <arg column="login_fail_count" javaType="_int"/>
         </constructor>
     </resultMap>
 
@@ -25,7 +27,30 @@
             <arg column="member_id" javaType="_long"/>
             <arg column="department_code" javaType="string"/>
             <arg column="use_yn" javaType="string"/>
-            <arg column="is_manager" javaType="_boolean"/>
+            <arg column="login_fail_count" javaType="_int"/>
+            <arg column="locked_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="adminDepartmentRow" type="com.cardsettlement.admin.domain.AdminDepartmentRow">
+        <constructor>
+            <arg column="department_code" javaType="string"/>
+            <arg column="manager_member_id" javaType="java.lang.Long"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="memberAuditHistoryRow" type="com.cardsettlement.admin.domain.MemberAuditHistoryRow">
+        <constructor>
+            <arg column="audit_history_id" javaType="_long"/>
+            <arg column="event_type" javaType="string"/>
+            <arg column="target_member_id" javaType="_long"/>
+            <arg column="target_login_id" javaType="string"/>
+            <arg column="target_name" javaType="string"/>
+            <arg column="department_code" javaType="string"/>
+            <arg column="before_value" javaType="string"/>
+            <arg column="after_value" javaType="string"/>
+            <arg column="actor_login_id" javaType="string"/>
+            <arg column="occurred_at" javaType="java.time.LocalDateTime"/>
         </constructor>
     </resultMap>
 
@@ -50,7 +75,9 @@
                                    FROM department d
                                   WHERE d.manager_member_id = m.member_id
                                     AND d.use_yn = 'Y')
-                    THEN 1 ELSE 0 END AS is_manager
+                    THEN 1 ELSE 0 END AS is_manager,
+               CASE WHEN m.locked_at IS NOT NULL THEN 1 ELSE 0 END AS locked,
+               m.login_fail_count
           FROM member m
          WHERE m.use_yn = 'Y'
         <if test="departmentCode != null and departmentCode != ''">
@@ -73,16 +100,35 @@
 
     <select id="selectTargetMember" resultMap="adminTargetMember">
         /* AdminMapper.selectTargetMember */
-        SELECT m.member_id,
-               m.department_code,
-               m.use_yn,
-               CASE WHEN EXISTS (SELECT 1
-                                   FROM department d
-                                  WHERE d.manager_member_id = m.member_id
-                                    AND d.use_yn = 'Y')
-                    THEN 1 ELSE 0 END AS is_manager
-          FROM member m
-         WHERE m.member_id = #{memberId}
+        SELECT member_id,
+               department_code,
+               use_yn,
+               login_fail_count,
+               locked_at
+          FROM member
+         WHERE member_id = #{memberId}
+    </select>
+
+    <select id="selectTargetMemberForUpdate" resultMap="adminTargetMember">
+        /* AdminMapper.selectTargetMemberForUpdate */
+        SELECT member_id,
+               department_code,
+               use_yn,
+               login_fail_count,
+               locked_at
+          FROM member
+         WHERE member_id = #{memberId}
+           FOR UPDATE
+    </select>
+
+    <select id="isActiveDepartmentManager" resultType="boolean">
+        /* AdminMapper.isActiveDepartmentManager */
+        SELECT CASE WHEN EXISTS (SELECT 1
+                                   FROM department
+                                  WHERE manager_member_id = #{memberId}
+                                    AND use_yn = 'Y')
+                    THEN 1 ELSE 0 END
+          FROM DUAL
     </select>
 
     <select id="selectStoredRoles" resultType="string">
@@ -105,14 +151,14 @@
         VALUES (#{memberId}, #{roleCode}, #{createdAt}, #{createdBy})
     </insert>
 
-    <select id="existsActiveDepartment" resultType="boolean">
-        /* AdminMapper.existsActiveDepartment */
-        SELECT CASE WHEN EXISTS (SELECT 1
-                                   FROM department
-                                  WHERE department_code = #{departmentCode}
-                                    AND use_yn = 'Y')
-                    THEN 1 ELSE 0 END
-          FROM DUAL
+    <select id="selectActiveDepartmentForUpdate" resultMap="adminDepartmentRow">
+        /* AdminMapper.selectActiveDepartmentForUpdate */
+        SELECT department_code,
+               manager_member_id
+          FROM department
+         WHERE department_code = #{departmentCode}
+           AND use_yn = 'Y'
+           FOR UPDATE
     </select>
 
     <update id="updateDepartmentManager">
@@ -123,4 +169,61 @@
                updated_by = #{updatedBy}
          WHERE department_code = #{departmentCode}
     </update>
+
+    <update id="unlockMember">
+        /* AdminMapper.unlockMember */
+        UPDATE member
+           SET login_fail_count = 0,
+               locked_at = NULL,
+               updated_at = #{updatedAt},
+               updated_by = #{updatedBy}
+         WHERE member_id = #{memberId}
+    </update>
+
+    <insert id="insertAuditHistory">
+        /* AdminMapper.insertAuditHistory */
+        INSERT INTO member_audit_history (
+               audit_history_id, event_type, target_member_id, department_code,
+               before_value, after_value, occurred_at, created_at, created_by)
+        VALUES (
+               seq_member_audit_history.NEXTVAL, #{eventType}, #{targetMemberId}, #{departmentCode},
+               #{beforeValue}, #{afterValue}, #{occurredAt}, #{occurredAt}, #{actorLoginId})
+    </insert>
+
+    <sql id="auditHistoriesWhere">
+        <where>
+            <if test="memberId != null">
+                AND h.target_member_id = #{memberId}
+            </if>
+            <if test="eventType != null and eventType != ''">
+                AND h.event_type = #{eventType}
+            </if>
+        </where>
+    </sql>
+
+    <select id="countAuditHistories" resultType="long">
+        /* AdminMapper.countAuditHistories */
+        SELECT COUNT(*)
+          FROM member_audit_history h
+        <include refid="auditHistoriesWhere"/>
+    </select>
+
+    <select id="selectAuditHistories" resultMap="memberAuditHistoryRow">
+        /* AdminMapper.selectAuditHistories */
+        SELECT h.audit_history_id,
+               h.event_type,
+               h.target_member_id,
+               m.login_id AS target_login_id,
+               m.member_name AS target_name,
+               h.department_code,
+               h.before_value,
+               h.after_value,
+               h.created_by AS actor_login_id,
+               h.occurred_at
+          FROM member_audit_history h
+          JOIN member m ON m.member_id = h.target_member_id
+        <include refid="auditHistoriesWhere"/>
+         ORDER BY h.occurred_at DESC, h.audit_history_id DESC
+        OFFSET #{offset} ROWS FETCH NEXT #{size} ROWS ONLY
+    </select>
 </mapper>

@@ -6,5 +6,7 @@ public record AdminMemberRow(
         String memberName,
         String departmentCode,
         String positionName,
-        boolean manager) {
+        boolean manager,
+        boolean locked,
+        int loginFailCount) {
 }

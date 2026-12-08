@@ -15,6 +15,8 @@ public record AdminMemberListResponse(
             String departmentCode,
             String position,
             List<String> roles,
-            boolean manager) {
+            boolean manager,
+            boolean locked,
+            int loginFailCount) {
     }
 }

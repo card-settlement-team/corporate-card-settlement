@@ -25,6 +25,8 @@ import com.cardsettlement.account.controller.AccountCodeController;
 import com.cardsettlement.account.dto.AccountCodeListResponse;
 import com.cardsettlement.account.service.AccountCodeService;
 import com.cardsettlement.admin.dto.AdminMemberListResponse;
+import com.cardsettlement.admin.dto.MemberAuditHistoryResponse;
+import com.cardsettlement.admin.dto.UnlockMemberResponse;
 import com.cardsettlement.admin.dto.UpdateManagerResponse;
 import com.cardsettlement.admin.service.AdminService;
 import com.cardsettlement.auth.domain.MemberAuthRow;
@@ -198,5 +200,36 @@ class HomeAdminWebMvcTest {
         mockMvc.perform(get("/api/account-codes").header("Authorization", employeeToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].accountCode").value("811"));
+    }
+
+    @Test
+    @DisplayName("ADM-004: ADMIN만 계정 잠금 해제를 호출할 수 있다")
+    void unlockMemberSecurityAndResponse() throws Exception {
+        mockMvc.perform(put("/api/admin/members/12/unlock").header("Authorization", employeeToken))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+        when(adminService.unlockMember(12L, "admin")).thenReturn(new UnlockMemberResponse(12L, false, 0));
+
+        mockMvc.perform(put("/api/admin/members/12/unlock").header("Authorization", adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.memberId").value(12))
+                .andExpect(jsonPath("$.locked").value(false))
+                .andExpect(jsonPath("$.loginFailCount").value(0));
+    }
+
+    @Test
+    @DisplayName("ADM-005: ADMIN만 사용자 감사 이력을 조회할 수 있다")
+    void memberAuditHistoriesSecurityAndResponse() throws Exception {
+        mockMvc.perform(get("/api/admin/member-audit-histories").header("Authorization", financeToken))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+        when(adminService.listAuditHistories(null, null, 1, 20))
+                .thenReturn(new MemberAuditHistoryResponse(1, 20, 0, List.of()));
+
+        mockMvc.perform(get("/api/admin/member-audit-histories").header("Authorization", adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalCount").value(0));
     }
 }
