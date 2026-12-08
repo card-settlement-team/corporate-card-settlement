@@ -30,6 +30,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import com.cardsettlement.common.error.BusinessException;
 import com.cardsettlement.common.error.ErrorCode;
 import com.cardsettlement.common.external.ExternalCallClient;
+import com.cardsettlement.common.external.ExternalCallException;
 import com.cardsettlement.common.external.ExternalSystem;
 import com.cardsettlement.common.idempotency.IdempotencyRequest;
 import com.cardsettlement.support.FakeBankServer.InquiryMode;
@@ -167,6 +168,29 @@ class TransferInquiryTest extends TransferTestSupport {
                 UUID.randomUUID().toString(), body, BankTransferResponse.class));
 
         assertThat(BANK.processCount(transferNo)).isEqualTo(10);
+    }
+
+    @Test
+    @DisplayName("[보호 장치 제거] 시간 초과를 실패로 보고 새 이체번호로 다시 보내면 은행이 두 번 처리해 100만 원 이체가 200만 원 나간다")
+    void timeoutTreatedAsFailurePaysTwice() {
+        BankTransferRequest first = bankRequest("PT20201298000001");
+        BankTransferRequest retry = bankRequest("PT20201298000002");
+        BANK.requestMode(RequestMode.NO_RESPONSE);
+
+        assertThatThrownBy(() -> externalCallClient.post(ExternalSystem.BANK, "/transfers", first.transferNo(), first,
+                BankTransferResponse.class))
+                .isInstanceOfSatisfying(ExternalCallException.class, e -> assertThat(e.isNoResponse()).isTrue());
+        // 응답이 없었으니 실패라고 보고 같은 청구를 새 이체로 다시 보냄
+        BANK.requestMode(RequestMode.NORMAL);
+        externalCallClient.post(ExternalSystem.BANK, "/transfers", retry.transferNo(), retry, BankTransferResponse.class);
+
+        assertThat(BANK.processCount(first.transferNo())).isEqualTo(1);
+        assertThat(BANK.processCount(retry.transferNo())).isEqualTo(1);
+    }
+
+    private BankTransferRequest bankRequest(String transferNo) {
+        return new BankTransferRequest(transferNo, "999", "100-000-000001", "001", "110-200-300001", "모의카드사 A",
+                BigDecimal.valueOf(AMOUNT), "법인카드 2020-12");
     }
 
     @Test
