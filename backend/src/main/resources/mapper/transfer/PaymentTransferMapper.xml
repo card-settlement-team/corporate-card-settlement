@@ -26,6 +26,9 @@
             <arg column="bank_transaction_no" javaType="string"/>
             <arg column="bank_result_code" javaType="string"/>
             <arg column="bank_result_message" javaType="string"/>
+            <arg column="created_by" javaType="string"/>
+            <arg column="approved_by" javaType="string"/>
+            <arg column="approved_at" javaType="java.time.LocalDateTime"/>
         </constructor>
     </resultMap>
 
@@ -65,7 +68,7 @@
         t.card_bill_id, t.closing_run_id, t.transfer_amount, t.withdraw_bank_code, t.withdraw_account_no,
         t.deposit_bank_code, t.deposit_account_no, t.deposit_holder_name, t.transfer_status, t.inquiry_count,
         t.next_inquiry_at, t.last_inquiry_at, t.requested_at, t.completed_at, t.bank_transaction_no,
-        t.bank_result_code, t.bank_result_message
+        t.bank_result_code, t.bank_result_message, t.created_by, t.approved_by, t.approved_at
     </sql>
 
     <!-- 한 달에 CONFIRMED 실행은 ux_closing_run_active로 하나뿐 -->
@@ -133,6 +136,20 @@
            AND inquiry_count = #{fromInquiryCount}
     </update>
 
+    <!-- 승인 대기 → 요청함. 행을 잠근 뒤 부르지만 상태 조건도 걸어 둠. 요청 일시 = 승인 일시 -->
+    <update id="updateApproved">
+        /* PaymentTransferMapper.updateApproved */
+        UPDATE payment_transfer
+           SET transfer_status = 'REQUESTED',
+               approved_by = #{approvedBy},
+               approved_at = #{approvedAt},
+               requested_at = #{approvedAt},
+               updated_at = SYSTIMESTAMP,
+               updated_by = #{approvedBy}
+         WHERE payment_transfer_id = #{paymentTransferId}
+           AND transfer_status = 'PENDING'
+    </update>
+
     <insert id="insertHistory">
         /* PaymentTransferMapper.insertHistory */
         INSERT INTO payment_transfer_history (
@@ -160,6 +177,17 @@
           JOIN card_company c
             ON c.card_company_code = t.card_company_code
          WHERE t.transfer_no = #{transferNo}
+    </select>
+
+    <!-- 동시 승인 직렬화. 먼저 잠근 승인이 커밋한 뒤 다음 승인이 REQUESTED를 읽음 -->
+    <select id="selectForApproval" resultMap="paymentTransfer">
+        /* PaymentTransferMapper.selectForApproval */
+        SELECT <include refid="transferColumns"/>
+          FROM payment_transfer t
+          JOIN card_company c
+            ON c.card_company_code = t.card_company_code
+         WHERE t.transfer_no = #{transferNo}
+           FOR UPDATE OF t.transfer_status
     </select>
 
     <select id="selectByMonth" resultMap="paymentTransfer">

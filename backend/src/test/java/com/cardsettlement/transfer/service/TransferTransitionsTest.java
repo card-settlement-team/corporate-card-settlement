@@ -133,6 +133,7 @@ class TransferTransitionsTest {
     private static PaymentTransfer transfer(String status, int inquiryCount, LocalDateTime nextInquiryAt) {
         return new PaymentTransfer(1L, "PT20261208000001", "C01", "모의카드사 A", "202611", 10L, 20L,
                 new BigDecimal("1000"), "999", "100-000-000001", "999", "110-200-300001", "모의카드사A", status,
-                inquiryCount, nextInquiryAt, null, NOW.minusSeconds(3), null, null, null, null);
+                inquiryCount, nextInquiryAt, null, NOW.minusSeconds(3), null, null, null, null, "finance.lee",
+                "finance.park", NOW.minusSeconds(3));
     }
 }

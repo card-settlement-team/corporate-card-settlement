@@ -108,7 +108,7 @@ public class TransferProcessingService {
         if (inquiry.kind() == BankResult.Kind.UNKNOWN) {
             throw new BusinessException(ErrorCode.EXTERNAL_CALL_FAILED);
         }
-        return TransferItemResponse.of(after);
+        return TransferItemResponse.of(after, loginId);
     }
 
     /**
