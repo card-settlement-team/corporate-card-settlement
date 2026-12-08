@@ -306,7 +306,7 @@ export function ClosingPage() {
               unit="원"
               icon={<WalletOutlined />}
               tone="primary"
-              hint="끝전까지 나눠 전표 합계와 같아요"
+              hint="전표의 비용(공급가) 합계를 끝전까지 나눴어요"
             />
           </Col>
           <Col xs={24} md={8}>

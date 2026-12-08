@@ -5,9 +5,10 @@ import { lazy, Suspense, useState } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { login } from '../api/auth'
 import { ApiError } from '../api/client'
-import type { LoginRequest } from '../api/types'
+import type { LoginRequest, LoginUser } from '../api/types'
+import { MENU_GROUPS } from '../app/menu'
 import { colors } from '../app/theme'
-import { consumeLogoutReason, saveSession, useSession } from '../auth/session'
+import { consumeLogoutReason, hasRole, saveSession, useSession } from '../auth/session'
 import { BrandMark } from '../components/BrandMark'
 import { ErrorAlert } from '../components/ErrorAlert'
 
@@ -27,15 +28,21 @@ export function LoginPage() {
   // 만료로 튕겨 왔을 때 한 번만 안내
   const [expired] = useState(() => consumeLogoutReason() === 'expired')
 
+  // 다른 계정으로 로그인했을 때 그 계정 권한으로 못 여는 화면이면 홈으로 보낸다(권한 없음 화면 대신)
+  const landingFor = (user: LoginUser) => {
+    const group = MENU_GROUPS.find((g) => g.pages.some((p) => from === p.path || from.startsWith(`${p.path}/`)))
+    return group && !hasRole(user, ...group.roles) ? '/' : from
+  }
+
   const mutation = useMutation({
     mutationFn: login,
     onSuccess: (res, body) => {
       saveSession(res, body.loginId)
-      navigate(from, { replace: true })
+      navigate(landingFor(res.user), { replace: true })
     },
   })
 
-  if (session) return <Navigate to={from} replace />
+  if (session) return <Navigate to={landingFor(session.user)} replace />
 
   return (
     <Flex
