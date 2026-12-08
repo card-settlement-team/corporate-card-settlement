@@ -66,6 +66,13 @@ public class ApprovalFixture {
         return new SubmittedClaim(claimId, departmentCode, writerId, approverId, "login" + approverId, cardId, transactionIds);
     }
 
+    /**
+     * 부서장으로 지정. 인증 필터가 부서장에게 APPROVER 권한을 붙임.
+     */
+    public void assignManager(String departmentCode, long memberId) {
+        owner.update("UPDATE department SET manager_member_id = ? WHERE department_code = ?", memberId, departmentCode);
+    }
+
     public String newDepartment() {
         String departmentCode = "A" + next("seq_member");
         owner.update("INSERT INTO department (department_code, department_name, created_by, updated_by) "
@@ -138,6 +145,8 @@ public class ApprovalFixture {
         owner.update("DELETE FROM expense_claim WHERE created_by = ?", createdBy);
         owner.update("DELETE FROM card_transaction WHERE created_by = ?", createdBy);
         owner.update("DELETE FROM corporate_card WHERE created_by = ?", createdBy);
+        // 부서장 FK가 사용자를 참조하므로 먼저 끊음
+        owner.update("UPDATE department SET manager_member_id = NULL WHERE created_by = ?", createdBy);
         owner.update("DELETE FROM member WHERE created_by = ?", createdBy);
         owner.update("DELETE FROM department WHERE created_by = ?", createdBy);
     }
