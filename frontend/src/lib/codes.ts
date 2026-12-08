@@ -68,7 +68,7 @@ export const CLOSING_STATUS: Record<ClosingStatus, CodeInfo> = {
 }
 
 export const TRANSFER_STATUS: Record<TransferStatus, CodeInfo> = {
-  PENDING: { label: '대기', color: 'default' },
+  PENDING: { label: '승인 대기', color: 'purple' },
   REQUESTED: { label: '요청함', color: 'processing' },
   PROCESSING: { label: '처리 중', color: 'warning' },
   DONE: { label: '완료', color: 'success' },
@@ -78,7 +78,7 @@ export const TRANSFER_STATUS: Record<TransferStatus, CodeInfo> = {
 }
 
 export const TRANSFER_EVENT: Record<TransferEvent, string> = {
-  CREATE: '이체 생성',
+  CREATE: '이체 등록',
   REQUEST: '은행 요청',
   RESPONSE: '은행 응답',
   TIMEOUT: '시간 초과·연결 오류',

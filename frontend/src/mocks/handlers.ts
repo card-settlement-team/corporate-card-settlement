@@ -40,6 +40,7 @@ import { journalById, journalsFor } from './ledger'
 import { simModes } from './sim'
 import {
   advanceTransfers,
+  approveTransfer,
   bankRecon,
   bankReconMismatchTotal,
   executeTransfers,
@@ -633,9 +634,23 @@ export const handlers = [
       if (!billingMonth) {
         return error(400, 'INVALID_REQUEST', '입력값을 확인해 주세요.', [{ field: 'billingMonth', message: '필수입니다.' }])
       }
-      const result = executeTransfers(billingMonth)
+      const result = executeTransfers(billingMonth, user.loginId)
       if (!result.ok) return error(result.status, result.code, result.message)
-      return HttpResponse.json({ billingMonth, transfers: result.transfers }, { status: 202 })
+      // V9: 등록만 하고 은행에는 보내지 않으므로 201(DEC-45)
+      return HttpResponse.json({ billingMonth, transfers: result.transfers }, { status: 201 })
+    })
+  }),
+
+  http.post('/api/transfers/:transferNo/approve', async ({ request, params }) => {
+    await delay(500)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('FINANCE')) return forbidden()
+    const no = String(params.transferNo)
+    return withIdempotency(request, user, `/api/transfers/${no}/approve`, '', () => {
+      const result = approveTransfer(no, user.loginId)
+      if (!result.ok) return error(result.status, result.code, result.message)
+      return HttpResponse.json(result.transfer, { status: 202 })
     })
   }),
 
@@ -644,7 +659,7 @@ export const handlers = [
     const user = currentUser(request)
     if (!user) return unauthorized()
     if (!user.roles.includes('FINANCE')) return forbidden()
-    return HttpResponse.json(transferList(String(new URL(request.url).searchParams.get('month'))))
+    return HttpResponse.json(transferList(String(new URL(request.url).searchParams.get('month')), user.loginId))
   }),
 
   http.get('/api/transfers/:transferNo', async ({ request, params }) => {
@@ -652,7 +667,7 @@ export const handlers = [
     const user = currentUser(request)
     if (!user) return unauthorized()
     if (!user.roles.includes('FINANCE')) return forbidden()
-    const detail = transferDetail(String(params.transferNo))
+    const detail = transferDetail(String(params.transferNo), user.loginId)
     if (!detail) return error(404, 'TRANSFER_NOT_FOUND', '이체를 찾을 수 없습니다.')
     return HttpResponse.json(detail)
   }),
@@ -662,7 +677,7 @@ export const handlers = [
     const user = currentUser(request)
     if (!user) return unauthorized()
     if (!user.roles.includes('FINANCE')) return forbidden()
-    const result = manualInquiry(String(params.transferNo))
+    const result = manualInquiry(String(params.transferNo), user.loginId)
     if (!result.ok) return error(result.status, result.code, result.message)
     return HttpResponse.json(result.transfer)
   }),

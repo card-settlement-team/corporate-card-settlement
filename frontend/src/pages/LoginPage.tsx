@@ -28,8 +28,8 @@ export function LoginPage() {
 
   const mutation = useMutation({
     mutationFn: login,
-    onSuccess: (res) => {
-      saveSession(res)
+    onSuccess: (res, body) => {
+      saveSession(res, body.loginId)
       navigate(from, { replace: true })
     },
   })

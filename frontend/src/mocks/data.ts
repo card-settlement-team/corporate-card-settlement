@@ -38,6 +38,16 @@ export const MOCK_USERS: MockUser[] = [
     roles: ['EMPLOYEE', 'FINANCE'],
   },
   {
+    // 이체 2인 승인 시연용 두 번째 재무 담당자(DEC-45: lee.finance 등록 → park.finance 승인)
+    id: 21,
+    loginId: 'park.finance',
+    name: '박재무',
+    departmentCode: 'D300',
+    departmentName: '재무팀',
+    position: '사원',
+    roles: ['EMPLOYEE', 'FINANCE'],
+  },
+  {
     id: 1,
     loginId: 'choi.admin',
     name: '최관리',

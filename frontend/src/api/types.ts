@@ -379,6 +379,14 @@ export interface Transfer {
   completedAt: IsoDateTime | null
   bankResultCode: string | null
   bankResultMessage: string | null
+  // ↓ 이체 2인 승인(v0.0.12, DEC-45, 백엔드 V9). V9 전 서버는 보내지 않으므로 선택 필드로 둔다
+  /** 이체를 등록한 재무 담당자 loginId */
+  createdBy?: string
+  /** 승인한 재무 담당자 loginId. PENDING이면 null */
+  approvedBy?: string | null
+  approvedAt?: IsoDateTime | null
+  /** 로그인 사용자가 지금 승인할 수 있는지(PENDING이고 등록자가 아님). 없거나 false면 승인 버튼을 숨긴다 */
+  approvable?: boolean
 }
 
 export interface TransferHistory {
