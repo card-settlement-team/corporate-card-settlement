@@ -85,8 +85,9 @@ class ClaimServiceTest {
         ResponseEntity<?> response = claimService.create(WRITER_ID, WRITER_LOGIN, IDEM_KEY, request);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
-        verify(claimMapper).insertClaim(15L, WRITER_ID, IDEM_KEY, WRITER_LOGIN);
-        verify(claimMapper).insertClaimAllocation(15L, "D110", 100, WRITER_LOGIN);
+        LocalDateTime expectedNow = LocalDateTime.of(2026, 12, 7, 15, 0);
+        verify(claimMapper).insertClaim(15L, WRITER_ID, IDEM_KEY, expectedNow, WRITER_LOGIN);
+        verify(claimMapper).insertClaimAllocation(15L, "D110", 100, expectedNow, WRITER_LOGIN);
         ClaimDetailResponse body = (ClaimDetailResponse) response.getBody();
         assertThat(body.claimId()).isEqualTo(15L);
         assertThat(body.deletable()).isTrue();

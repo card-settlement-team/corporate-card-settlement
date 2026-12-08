@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cardsettlement.account.mapper.AccountCodeMapper">
+
+    <select id="selectActiveAccountCodes" resultType="com.cardsettlement.account.dto.AccountCodeListResponse$Item">
+        /* AccountCodeMapper.selectActiveAccountCodes */
+        SELECT account_code,
+               account_name,
+               account_type
+          FROM account_code
+         WHERE use_yn = 'Y'
+           AND account_type = #{accountType}
+         ORDER BY account_code
+    </select>
+</mapper>

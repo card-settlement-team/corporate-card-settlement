@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cardsettlement.home.mapper.HomeSummaryMapper">
+
+    <select id="selectMonthlyUsageAmount" resultType="java.math.BigDecimal">
+        /* HomeSummaryMapper.selectMonthlyUsageAmount */
+        SELECT NVL(SUM(ct.total_amount), 0)
+          FROM card_transaction ct
+          JOIN corporate_card cc ON cc.card_id = ct.card_id
+         WHERE cc.holder_member_id = #{memberId}
+           AND ct.transaction_type = 'APPROVAL'
+           AND ct.transacted_at &gt;= #{fromAt}
+           AND ct.transacted_at &lt; #{toExclusiveAt}
+           AND NOT EXISTS (SELECT 1
+                             FROM card_transaction cx
+                            WHERE cx.card_company_code = ct.card_company_code
+                              AND cx.approval_no = ct.approval_no
+                              AND cx.transaction_type = 'CANCEL')
+    </select>
+
+    <select id="countUnclaimedTransactions" resultType="int">
+        /* HomeSummaryMapper.countUnclaimedTransactions */
+        SELECT COUNT(*)
+          FROM card_transaction ct
+          JOIN corporate_card cc ON cc.card_id = ct.card_id
+         WHERE cc.holder_member_id = #{memberId}
+           AND ct.transaction_type = 'APPROVAL'
+           AND NOT EXISTS (SELECT 1
+                             FROM card_transaction cx
+                            WHERE cx.card_company_code = ct.card_company_code
+                              AND cx.approval_no = ct.approval_no
+                              AND cx.transaction_type = 'CANCEL')
+           AND NOT EXISTS (SELECT 1
+                             FROM expense_claim_item eci
+                            WHERE eci.card_transaction_id = ct.card_transaction_id)
+    </select>
+
+    <select id="countPendingApprovals" resultType="int">
+        /* HomeSummaryMapper.countPendingApprovals */
+        SELECT COUNT(*)
+          FROM expense_claim
+         WHERE approver_member_id = #{memberId}
+           AND claim_status = 'SUBMITTED'
+    </select>
+
+    <select id="selectLatestClosingStatus" resultType="string">
+        /* HomeSummaryMapper.selectLatestClosingStatus */
+        SELECT run_status
+          FROM closing_run
+         WHERE closing_month = #{closingMonth}
+         ORDER BY run_no DESC
+         FETCH FIRST 1 ROWS ONLY
+    </select>
+
+    <select id="countProcessingTransfers" resultType="int">
+        /* HomeSummaryMapper.countProcessingTransfers */
+        SELECT COUNT(*)
+          FROM payment_transfer
+         WHERE transfer_status IN ('REQUESTED', 'PROCESSING', 'MANUAL_CHECK')
+    </select>
+
+    <!-- 청구 대사(대상월 최신 회차 SUMMARY) + 이체 대사(일자별 최신 회차 DETAIL) 불일치 합계 -->
+    <select id="countReconMismatches" resultType="int">
+        /* HomeSummaryMapper.countReconMismatches */
+        SELECT (SELECT COUNT(*)
+                  FROM recon_result r
+                 WHERE r.recon_type = 'CARD_BILL'
+                   AND r.recon_level = 'SUMMARY'
+                   AND r.base_key = #{closingMonth}
+                   AND r.match_yn = 'N'
+                   AND r.run_no = (SELECT MAX(r2.run_no)
+                                     FROM recon_result r2
+                                    WHERE r2.recon_type = 'CARD_BILL'
+                                      AND r2.base_key = #{closingMonth}))
+             + (SELECT COUNT(*)
+                  FROM recon_result r
+                 WHERE r.recon_type = 'BANK_TRANSFER'
+                   AND r.match_yn = 'N'
+                   AND r.run_no = (SELECT MAX(r2.run_no)
+                                     FROM recon_result r2
+                                    WHERE r2.recon_type = 'BANK_TRANSFER'
+                                      AND r2.base_key = r.base_key))
+          FROM DUAL
+    </select>
+</mapper>

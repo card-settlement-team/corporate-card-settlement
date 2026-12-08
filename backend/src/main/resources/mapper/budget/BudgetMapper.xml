@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cardsettlement.budget.mapper.BudgetMapper">
+
+    <select id="selectBudgetsByMonth" resultType="com.cardsettlement.budget.dto.BudgetListResponse$Item">
+        /* BudgetMapper.selectBudgetsByMonth */
+        SELECT db.department_code,
+               d.department_name,
+               db.budget_amount,
+               db.balance_amount
+          FROM department_budget db
+          JOIN department d ON d.department_code = db.department_code
+         WHERE db.budget_month = #{budgetMonth}
+         ORDER BY db.department_code
+    </select>
+</mapper>

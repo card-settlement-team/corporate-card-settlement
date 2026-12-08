@@ -47,10 +47,12 @@ public class SecurityConfig {
                         .requestMatchers("/api/approvals/**").hasRole("APPROVER")
                         .requestMatchers(HttpMethod.POST, "/api/claims/*/approve", "/api/claims/*/reject").hasRole("APPROVER")
                         .requestMatchers(HttpMethod.GET,
+                                "/api/account-codes",
                                 "/api/departments",
                                 "/api/card-transactions/my",
                                 "/api/claims/my",
-                                "/api/claims/approver-preview"
+                                "/api/claims/approver-preview",
+                                "/api/home/summary"
                         ).hasRole("EMPLOYEE")
                         .requestMatchers(HttpMethod.POST, "/api/claims", "/api/claims/*/submit").hasRole("EMPLOYEE")
                         .requestMatchers(HttpMethod.PUT, "/api/claims/*").hasRole("EMPLOYEE")
