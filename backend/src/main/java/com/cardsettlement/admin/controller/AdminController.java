@@ -10,6 +10,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.cardsettlement.admin.dto.AdminMemberListResponse;
+import com.cardsettlement.admin.dto.MemberAuditHistoryResponse;
+import com.cardsettlement.admin.dto.UnlockMemberResponse;
 import com.cardsettlement.admin.dto.UpdateManagerRequest;
 import com.cardsettlement.admin.dto.UpdateManagerResponse;
 import com.cardsettlement.admin.dto.UpdateRolesRequest;
@@ -51,5 +53,21 @@ public class AdminController {
             @PathVariable String departmentCode,
             @Valid @RequestBody UpdateManagerRequest request) {
         return adminService.updateDepartmentManager(departmentCode, request.memberId(), loginMember.loginId());
+    }
+
+    @PutMapping("/members/{memberId}/unlock")
+    public UnlockMemberResponse unlockMember(
+            @AuthenticationPrincipal LoginMember loginMember,
+            @PathVariable long memberId) {
+        return adminService.unlockMember(memberId, loginMember.loginId());
+    }
+
+    @GetMapping("/member-audit-histories")
+    public MemberAuditHistoryResponse listAuditHistories(
+            @RequestParam(required = false) Long memberId,
+            @RequestParam(required = false) String eventType,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return adminService.listAuditHistories(memberId, eventType, page, size);
     }
 }

@@ -1,5 +1,8 @@
 package com.cardsettlement.auth.service;
 
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -25,20 +28,45 @@ public class AuthService {
     private final AuthMapper authMapper;
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenProvider jwtTokenProvider;
+    private final LoginFailureRecorder loginFailureRecorder;
+    private final Clock clock;
 
-    public AuthService(AuthMapper authMapper, PasswordEncoder passwordEncoder, JwtTokenProvider jwtTokenProvider) {
+    public AuthService(AuthMapper authMapper,
+                       PasswordEncoder passwordEncoder,
+                       JwtTokenProvider jwtTokenProvider,
+                       LoginFailureRecorder loginFailureRecorder,
+                       Clock clock) {
         this.authMapper = authMapper;
         this.passwordEncoder = passwordEncoder;
         this.jwtTokenProvider = jwtTokenProvider;
+        this.loginFailureRecorder = loginFailureRecorder;
+        this.clock = clock;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public LoginResponse login(String loginId, String password) {
         MemberAuthRow member = authMapper.findByLoginId(loginId).orElse(null);
-        if (member == null || !member.isActive() || !passwordEncoder.matches(password, member.passwordHash())) {
-            // 비밀번호는 절대 로그에 남기지 않음 (API-AUTH-001 처리 규칙)
+        // 1. 사용자 없음 / 비활성 -> 횟수 세지 않고 401 LOGIN_FAILED
+        if (member == null || !member.isActive()) {
             log.warn("로그인 실패 loginId={} traceId={}", loginId, TraceIdFilter.currentTraceId());
             throw new BusinessException(ErrorCode.LOGIN_FAILED);
+        }
+        // 2. 잠긴 계정 -> 비밀번호 검사하지 않고 401 ACCOUNT_LOCKED
+        if (member.isLocked()) {
+            log.warn("로그인 실패(계정 잠금) loginId={} traceId={}", loginId, TraceIdFilter.currentTraceId());
+            throw new BusinessException(ErrorCode.ACCOUNT_LOCKED);
+        }
+        // 3. 비밀번호 불일치 -> REQUIRES_NEW 트랜잭션으로 실패 기록 커밋 후 예외
+        if (!passwordEncoder.matches(password, member.passwordHash())) {
+            log.warn("로그인 실패 loginId={} traceId={}", loginId, TraceIdFilter.currentTraceId());
+            boolean locked = loginFailureRecorder.recordFailure(member.memberId());
+            throw new BusinessException(locked ? ErrorCode.ACCOUNT_LOCKED : ErrorCode.LOGIN_FAILED);
+        }
+
+        // 4. 성공 시 실패 횟수가 0이 아닐 때만 0으로 초기화
+        if (member.loginFailCount() > 0) {
+            LocalDateTime now = LocalDateTime.now(clock).truncatedTo(ChronoUnit.MILLIS);
+            authMapper.resetLoginFailCount(member.memberId(), now, member.loginId());
         }
 
         List<String> roles = new ArrayList<>(authMapper.findRolesByMemberId(member.memberId()));
