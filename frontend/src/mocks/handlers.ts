@@ -39,6 +39,7 @@ import {
 import { allocationResult, cardBillRecon, closingState, homeClosingInfo, startClosing } from './closing'
 import { addAudit, auditHistories, loginState, recordLoginFailure, resetLoginFailure } from './accounts'
 import { budgets, chargeBudgetForClaim, transferBudget } from './budget'
+import { enqueueOutbox, outboxList, receivedJournals } from './erp'
 import { journalById, journalsFor } from './ledger'
 import { simModes } from './sim'
 import {
@@ -492,6 +493,8 @@ export const handlers = [
     claim.journalEntryId = 80 + claim.claimId
     claim.entryNo = `JE${dayjs().format('YYYYMMDD')}${String(claim.journalEntryId).padStart(6, '0')}`
     addHistory(claim, { actionType: 'APPROVE', actorName: user.name, reason: null, actedAt: decidedAt })
+    // 같은 트랜잭션에서 ERP 아웃박스 행(DEC-40)
+    enqueueOutbox({ journalEntryId: claim.journalEntryId, entryNo: claim.entryNo })
     const res: DecisionResponse = {
       claimId: claim.claimId,
       claimStatus: 'APPROVED',
@@ -607,6 +610,12 @@ export const handlers = [
   }),
 
   // ── 모의 서버 모드 (IF-SIM-001). 제어판이 바꾸고 가짜 마감·대사가 본다 ──
+  // IF-SIM-005 모의 ERP 수신 전표(같은 전표번호 요청 수). /sim/:server/mode보다 먼저 둘 필요는 없지만 ERP 전용
+  http.get('/sim/erp/journals', async ({ request }) => {
+    await delay(150)
+    return HttpResponse.json({ items: receivedJournals(new URL(request.url).searchParams.get('entryNo')) })
+  }),
+
   http.get('/sim/:server/mode', ({ params }) => {
     const server = String(params.server) as keyof typeof simModes
     const state = simModes[server]
@@ -876,6 +885,26 @@ export const handlers = [
       if ('field' in result) return error(400, 'INVALID_REQUEST', '입력값을 확인해 주세요.', [{ field: result.field, message: result.message }])
       return error(result.status, result.code, result.message)
     })
+  }),
+
+  // ── ERP 전송 현황 (API-ERP-001) ──
+  http.get('/api/erp-outbox', async ({ request }) => {
+    await delay(200)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('FINANCE')) return forbidden()
+    const q = new URL(request.url).searchParams
+    const status = q.get('status')
+    if (status && !['PENDING', 'SENT', 'RETRY_WAIT'].includes(status)) {
+      return error(400, 'INVALID_REQUEST', '입력값을 확인해 주세요.', [{ field: 'status', message: '알 수 없는 전송 상태입니다.' }])
+    }
+    const page = Number(q.get('page') ?? 1)
+    const size = Number(q.get('size') ?? 20)
+    if (page < 1 || size < 1 || size > 100) {
+      return error(400, 'INVALID_REQUEST', '입력값을 확인해 주세요.', [{ field: page < 1 ? 'page' : 'size', message: '범위를 벗어났습니다.' }])
+    }
+    const list = outboxList(status)
+    return HttpResponse.json({ page, size, totalCount: list.length, items: list.slice((page - 1) * size, page * size) })
   }),
 
   // API-ADM-004 잠금 해제(DEC-47). 멱등키 없음: 두 번째는 409 ACCOUNT_NOT_LOCKED
