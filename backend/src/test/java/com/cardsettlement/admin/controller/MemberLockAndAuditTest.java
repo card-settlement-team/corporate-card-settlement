@@ -21,7 +21,7 @@ import com.cardsettlement.auth.security.JwtTokenProvider;
 import com.cardsettlement.support.OracleTestSupport;
 
 /**
- * DEC-47 통합 증명 테스트: 로그인 5회 실패 잠금, 관리자 잠금 해제, 감사 이력 기록·조회 및 수정 불가(ORA-01031).
+ * DEC-47 통합 증명 테스트: 로그인 5회 실패 잠금, 관리자 잠금 해제, 감사 이력 기록·조회 및 수정 불가(ORA-41900).
  */
 @AutoConfigureMockMvc
 class MemberLockAndAuditTest extends OracleTestSupport {
@@ -99,11 +99,11 @@ class MemberLockAndAuditTest extends OracleTestSupport {
                     .andExpect(jsonPath("$.items[1].eventType").value("ACCOUNT_LOCK"))
                     .andExpect(jsonPath("$.items[1].actorLoginId").value("SYSTEM"));
 
-            // 수정 불가 테이블 증명: CCS_APP으로 member_audit_history DELETE 시 ORA-01031
+            // 수정 불가 테이블 증명: CCS_APP으로 member_audit_history DELETE 시 ORA-41900
             assertThatThrownBy(() -> appJdbc.update(
                     "DELETE FROM member_audit_history WHERE target_member_id = ?", targetId))
                     .isInstanceOf(DataAccessException.class)
-                    .hasMessageContaining("ORA-01031");
+                    .hasMessageContaining("ORA-41900");
         } finally {
             owner.update("DELETE FROM member_audit_history WHERE target_member_id = ?", targetId);
             owner.update("UPDATE member SET login_fail_count = 0, locked_at = NULL WHERE member_id = ?", targetId);
