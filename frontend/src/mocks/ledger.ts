@@ -1,5 +1,6 @@
 import dayjs from 'dayjs'
 import type { JournalEntryDetail, JournalLine } from '../api/types'
+import { cardCompanyName } from '../lib/codes'
 import { entriesFor } from './closing'
 import { ACCOUNT_CODES, cardTransactions, claims } from './db'
 
@@ -16,7 +17,7 @@ function linesFor(
   cardCompanyCode: string,
   reverse: boolean,
 ): JournalLine[] {
-  const lines: JournalLine[] = []
+  const lines: Omit<JournalLine, 'cardCompanyName'>[] = []
   const D = reverse ? 'C' : 'D'
   const C = reverse ? 'D' : 'C'
   for (const it of items) {
@@ -28,7 +29,7 @@ function linesFor(
     }
     lines.push({ lineNo: 0, accountCode: '253', accountName: accountName('253'), debitCredit: C, amount: it.total, departmentCode, cardCompanyCode, cardTransactionId: it.cardTransactionId })
   }
-  return lines.map((l, i) => ({ ...l, lineNo: i + 1 }))
+  return lines.map((l, i) => ({ ...l, lineNo: i + 1, cardCompanyName: l.cardCompanyCode ? cardCompanyName(l.cardCompanyCode) : null }))
 }
 
 function totals(lines: JournalLine[]) {

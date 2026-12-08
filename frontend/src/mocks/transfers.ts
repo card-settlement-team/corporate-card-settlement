@@ -13,7 +13,8 @@ import { cardBillRecon, closingState } from './closing'
 import { simModes } from './sim'
 
 // 가짜 카드 대금 이체와 은행, 은행 이체 대사.
-// 실제 서버처럼 이체 행을 REQUESTED로 만든 뒤 은행을 부르고(기획서 5.4),
+// 이체 2인 승인(DEC-45): 등록하면 PENDING(은행 호출 없음), 등록자가 아닌 재무 담당자가 승인하면
+// REQUESTED로 바꾼 뒤 은행을 부른다(기획서 5.4).
 //  - 은행 정상: 곧 응답 → DONE
 //  - 은행 지연·무응답: 응답 제한 3초를 넘기면 실패가 아니라 PROCESSING (은행은 이미 처리했을 수 있음)
 //  - PROCESSING은 같은 이체번호로 주기적으로 재조회. 5회 안에 확정 못 하면 MANUAL_CHECK
@@ -63,7 +64,13 @@ function newTransferNo(at: number) {
   return `PT${dayjs(at).format('YYYYMMDD')}${String(seq).padStart(6, '0')}`
 }
 
-function createTransfer(company: (typeof CARD_COMPANIES)[number], billingMonth: string, amount: number, at: number): Transfer {
+function createTransfer(
+  company: (typeof CARD_COMPANIES)[number],
+  billingMonth: string,
+  amount: number,
+  at: number,
+  createdBy: string,
+): Transfer {
   const no = newTransferNo(at)
   const t: Transfer = {
     transferNo: no,
@@ -73,20 +80,40 @@ function createTransfer(company: (typeof CARD_COMPANIES)[number], billingMonth: 
     amount,
     depositBankCode: company.bankCode,
     depositAccountNo: company.accountNo,
-    status: 'REQUESTED',
+    status: 'PENDING',
     inquiryCount: 0,
     lastInquiryAt: null,
     nextInquiryAt: null,
-    requestedAt: iso(at),
+    requestedAt: null,
     completedAt: null,
     bankResultCode: null,
     bankResultMessage: null,
+    createdBy,
+    approvedBy: null,
+    approvedAt: null,
   }
   transfers.push(t)
   runtimes.set(no, { history: [], next: null, requestMode: 'NORMAL' })
   push(no, 'CREATE', null, 'PENDING', at)
-  push(no, 'REQUEST', 'PENDING', 'REQUESTED', at + 20)
   return t
+}
+
+/** 승인: PENDING → REQUESTED, 승인 커밋 뒤 은행 호출(여기서는 응답 시각을 예약) */
+function requestBank(t: Transfer, at: number, approvedBy: string) {
+  t.status = 'REQUESTED'
+  t.approvedBy = approvedBy
+  t.approvedAt = iso(at)
+  t.requestedAt = iso(at)
+  push(t.transferNo, 'REQUEST', 'PENDING', 'REQUESTED', at)
+  const rt = runtimes.get(t.transferNo)!
+  const mode = simModes.bank.mode
+  rt.requestMode = mode === 'NORMAL' || mode === 'BANK_RECORD_DIFF' ? 'NORMAL' : mode
+  rt.next = { kind: 'response', at: at + (rt.requestMode === 'NORMAL' ? RESPONSE_MS : TIMEOUT_MS) }
+}
+
+/** 로그인 사용자 기준 approvable을 붙여 돌려준다 */
+function view(t: Transfer, loginId: string): Transfer {
+  return { ...t, approvable: t.status === 'PENDING' && t.createdBy !== loginId }
 }
 
 function complete(t: Transfer, at: number) {
@@ -155,7 +182,9 @@ function seedDoneTransfers() {
   const at = dayjs().subtract(1, 'month').date(8).hour(10).minute(0).second(0).valueOf()
   const amounts = [4_380_000, 1_012_500]
   CARD_COMPANIES.forEach((c, i) => {
-    const t = createTransfer(c, billingMonth, amounts[i], at)
+    const t = createTransfer(c, billingMonth, amounts[i], at, 'lee.finance')
+    requestBank(t, at + 60_000, 'park.finance')
+    runtimes.get(t.transferNo)!.next = null
     push(t.transferNo, 'RESPONSE', 'REQUESTED', 'DONE', at + 1500, { httpStatus: 200, bankResultCode: '0000' })
     complete(t, at + 1500)
   })
@@ -177,7 +206,7 @@ function billedAmounts(month: string): Map<string, number> | null {
 export function transferPreview(month: string): TransferPreview | null {
   const billed = billedAmounts(month)
   if (!billed) return null
-  const items = CARD_COMPANIES.map((c) => {
+  const items = CARD_COMPANIES.filter((c) => (billed.get(c.code) ?? 0) > 0).map((c) => {
     const existing = transfers.find((t) => t.billingMonth === month && t.cardCompanyCode === c.code)
     return {
       cardCompanyCode: c.code,
@@ -197,38 +226,55 @@ export type ExecuteResult =
   | { ok: true; transfers: Transfer[] }
   | { ok: false; status: number; code: string; message: string }
 
-export function executeTransfers(month: string): ExecuteResult {
+/** API-PAY-001 이체 등록. PENDING으로 만들고 은행에는 보내지 않는다(DEC-45) */
+export function executeTransfers(month: string, loginId: string): ExecuteResult {
   const billed = billedAmounts(month)
   if (!billed) return { ok: false, status: 409, code: 'CLOSING_NOT_CONFIRMED', message: '마감이 확정된 월만 이체할 수 있습니다.' }
   if (transfers.some((t) => t.billingMonth === month)) {
     return { ok: false, status: 409, code: 'TRANSFER_ALREADY_EXISTS', message: '해당 월의 카드 대금 이체가 이미 있습니다.' }
   }
   const now = Date.now()
-  const mode = simModes.bank.mode
-  const created = CARD_COMPANIES.map((c) => {
-    const t = createTransfer(c, month, billed.get(c.code) ?? 0, now)
-    const rt = runtimes.get(t.transferNo)!
-    rt.requestMode = mode === 'NORMAL' || mode === 'BANK_RECORD_DIFF' ? 'NORMAL' : mode
-    rt.next = { kind: 'response', at: now + (rt.requestMode === 'NORMAL' ? RESPONSE_MS : TIMEOUT_MS) }
-    return t
-  })
-  return { ok: true, transfers: created.map((t) => ({ ...t })) }
+  // 청구 총액이 0원 이하인 카드사는 이체를 만들지 않는다(DEC-34)
+  const created = CARD_COMPANIES.filter((c) => (billed.get(c.code) ?? 0) > 0).map((c) =>
+    createTransfer(c, month, billed.get(c.code) ?? 0, now, loginId),
+  )
+  return { ok: true, transfers: created.map((t) => view(t, loginId)) }
 }
 
-export function transferList(month: string) {
+/** API-PAY-006 이체 승인. 검사 순서: 404 → 403(등록자) → 409(PENDING 아님) */
+export function approveTransfer(no: string, loginId: string): InquiryResult {
   advanceTransfers()
-  const items = transfers.filter((t) => t.billingMonth === month).map((t) => ({ ...t }))
+  const t = transfers.find((x) => x.transferNo === no)
+  if (!t) return { ok: false, status: 404, code: 'TRANSFER_NOT_FOUND', message: '이체를 찾을 수 없습니다.' }
+  if (t.createdBy === loginId) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'SELF_TRANSFER_APPROVAL_NOT_ALLOWED',
+      message: '본인이 등록한 이체는 승인할 수 없습니다. 다른 재무 담당자가 승인해야 합니다.',
+    }
+  }
+  if (t.status !== 'PENDING') {
+    return { ok: false, status: 409, code: 'TRANSFER_NOT_APPROVABLE', message: '승인 대기 중인 이체만 승인할 수 있습니다.' }
+  }
+  requestBank(t, Date.now(), loginId)
+  return { ok: true, transfer: view(t, loginId) }
+}
+
+export function transferList(month: string, loginId: string) {
+  advanceTransfers()
+  const items = transfers.filter((t) => t.billingMonth === month).map((t) => view(t, loginId))
   return {
     items,
     processingCount: items.filter((t) => t.status === 'REQUESTED' || t.status === 'PROCESSING').length,
   }
 }
 
-export function transferDetail(no: string): TransferDetail | null {
+export function transferDetail(no: string, loginId: string): TransferDetail | null {
   advanceTransfers()
   const t = transfers.find((x) => x.transferNo === no)
   if (!t) return null
-  return { ...t, history: [...runtimes.get(no)!.history] }
+  return { ...view(t, loginId), history: [...runtimes.get(no)!.history] }
 }
 
 export type InquiryResult =
@@ -236,7 +282,7 @@ export type InquiryResult =
   | { ok: false; status: number; code: string; message: string }
 
 /** [다시 조회]. 은행이 무응답이면 502이고 상태는 그대로 */
-export function manualInquiry(no: string): InquiryResult {
+export function manualInquiry(no: string, loginId: string): InquiryResult {
   advanceTransfers()
   const t = transfers.find((x) => x.transferNo === no)
   if (!t) return { ok: false, status: 404, code: 'TRANSFER_NOT_FOUND', message: '이체를 찾을 수 없습니다.' }
@@ -256,7 +302,7 @@ export function manualInquiry(no: string): InquiryResult {
   push(no, 'MANUAL_INQUIRY', t.status, 'DONE', now, { httpStatus: 200, bankResultCode: '0000' })
   complete(t, now)
   runtimes.get(no)!.next = null
-  return { ok: true, transfer: { ...t } }
+  return { ok: true, transfer: view(t, loginId) }
 }
 
 // ── 은행 이체 대사 ──────────────────────────────────
@@ -275,11 +321,13 @@ export function runBankRecon(date: string): ReconResult {
   const bank = simModes.bank
   const items: ReconItem[] = ours.map((t, i) => {
     const diffTarget = bank.mode === 'BANK_RECORD_DIFF' && (bank.transferNo ? bank.transferNo === t.transferNo : i === 0)
-    const actualAmount = diffTarget ? t.amount + 1 : t.amount
+    // 우리 FAILED면 은행이 처리하지 않아 은행 내역에 없음 → 일치, 은행 쪽 값은 null(DEC-35)
+    const failed = t.status === 'FAILED'
+    const actualAmount = failed ? null : diffTarget ? t.amount + 1 : t.amount
     // 우리 기록이 처리 중·수동 확인이어도 은행은 이미 처리했다(무응답 모드의 뜻)
-    const actualStatus: TransferStatus = t.status === 'FAILED' ? 'FAILED' : 'DONE'
-    const amountOk = actualAmount === t.amount
-    const statusOk = actualStatus === t.status
+    const actualStatus: TransferStatus | null = failed ? null : 'DONE'
+    const amountOk = failed || actualAmount === t.amount
+    const statusOk = failed || actualStatus === t.status
     return {
       level: 'DETAIL',
       cardCompanyCode: t.cardCompanyCode,
@@ -289,7 +337,7 @@ export function runBankRecon(date: string): ReconResult {
       transferNo: t.transferNo,
       expectedAmount: t.amount,
       actualAmount,
-      differenceAmount: actualAmount - t.amount,
+      differenceAmount: actualAmount === null ? null : actualAmount - t.amount,
       expectedCount: null,
       actualCount: null,
       expectedStatus: t.status,
@@ -299,15 +347,18 @@ export function runBankRecon(date: string): ReconResult {
     }
   })
   const list = bankRecons.get(date) ?? []
+  // 이체도 은행 내역도 없는 날은 저장하지 않고 runNo 0(DEC-35). 그날 조회는 404
+  const empty = items.length === 0
   const result: ReconResult = {
     reconType: 'BANK_TRANSFER',
     baseKey: date,
-    runNo: list.length + 1,
+    runNo: empty ? 0 : list.length + 1,
     reconciledAt: dayjs().format('YYYY-MM-DDTHH:mm:ssZ'),
     matchCount: items.filter((i) => i.matched).length,
     mismatchCount: items.filter((i) => !i.matched).length,
     items,
   }
+  if (empty) return result
   list.push(result)
   bankRecons.set(date, list)
   return result

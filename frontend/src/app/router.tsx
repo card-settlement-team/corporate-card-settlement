@@ -12,6 +12,8 @@ import { MyClaimsPage } from '../pages/my/MyClaimsPage'
 import { ClosingPage } from '../pages/finance/ClosingPage'
 import { ReconciliationsPage } from '../pages/finance/ReconciliationsPage'
 import { TransfersPage } from '../pages/finance/TransfersPage'
+import { BudgetsPage } from '../pages/finance/BudgetsPage'
+import { ErpOutboxPage } from '../pages/finance/ErpOutboxPage'
 import { HomePage } from '../pages/HomePage'
 import { LoginPage } from '../pages/LoginPage'
 import { NotFoundPage } from '../pages/NotFoundPage'
@@ -28,6 +30,8 @@ const PAGES: Record<string, ReactNode> = {
   '/finance/closings': <ClosingPage />,
   '/finance/reconciliations': <ReconciliationsPage />,
   '/finance/transfers': <TransfersPage />,
+  '/finance/budgets': <BudgetsPage />,
+  '/finance/erp-outbox': <ErpOutboxPage />,
   '/admin/simulator': <SimulatorPage />,
   '/admin/members': <MembersPage />,
 }

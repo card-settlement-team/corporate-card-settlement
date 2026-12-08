@@ -59,6 +59,9 @@ function waitingText(submittedAt: string) {
   return `${days}일째`
 }
 
+/** 승인 때 예산 차감에서 나는 오류(API-APV-002, DEC-46) */
+const BUDGET_ERRORS = ['BUDGET_INSUFFICIENT', 'BUDGET_NOT_ALLOCATED', 'LOCK_TIMEOUT']
+
 export function ApprovalsPage() {
   const { message, modal } = App.useApp()
   const queryClient = useQueryClient()
@@ -95,6 +98,23 @@ export function ApprovalsPage() {
       refreshAll()
     },
     onError: (err) => {
+      if (err instanceof ApiError && BUDGET_ERRORS.includes(err.code)) {
+        // 예산 통제(DEC-46): 승인이 통째로 취소되고 결의는 결재 대기로 남는다. 토스트보다 오래 보이게 창으로 안내
+        modal.warning({
+          title: err.code === 'LOCK_TIMEOUT' ? '다른 처리와 겹쳐 승인하지 못했어요' : '부서 예산 때문에 승인하지 못했어요',
+          content: (
+            <div>
+              <p style={{ margin: '8px 0' }}>{err.message}</p>
+              <Typography.Text type="secondary" style={{ fontSize: 13 }}>
+                {err.code === 'LOCK_TIMEOUT'
+                  ? '결의는 결재 대기로 그대로 있어요. 잠시 후 다시 승인해 주세요.'
+                  : '결의는 결재 대기로 그대로 있어요. 재무팀이 부서 예산 화면에서 예산을 옮기거나 배정하면 다시 승인할 수 있어요.'}
+              </Typography.Text>
+            </div>
+          ),
+        })
+        return
+      }
       message.error(errorMessage(err))
       handleDecisionError(err)
     },

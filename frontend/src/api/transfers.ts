@@ -9,7 +9,7 @@ import type {
   YearMonth,
 } from './types'
 
-// 카드 대금 이체 (백엔드 A, API-PAY-001~005)
+// 카드 대금 이체 (백엔드 A, API-PAY-001~006)
 
 /** API-PAY-005 이체 미리보기. 확인 창에 보여 줄 금액·계좌. 마감 확정 전이면 409 CLOSING_NOT_CONFIRMED */
 export async function getTransferPreview(month: YearMonth): Promise<TransferPreview> {
@@ -18,17 +18,32 @@ export async function getTransferPreview(month: YearMonth): Promise<TransferPrev
 }
 
 /**
- * API-PAY-001 이체 실행. 멱등키 필수(확인 창이 열릴 때 만든 키).
- * 202로 바로 이체번호와 REQUESTED를 돌려주고, 은행 호출은 서버가 응답 뒤에 한다.
+ * API-PAY-001 이체 등록. 멱등키 필수(확인 창이 열릴 때 만든 키).
+ * V9(DEC-45) 서버는 PENDING으로 등록만 하고(201) 다른 재무 담당자가 승인해야 은행으로 나간다.
+ * V9 전 서버는 바로 은행에 요청한다(202, REQUESTED). 화면은 응답 status로 두 경우를 나눠 안내한다.
  * 시간 초과로 끝나도 '실패'로 보지 않고 이체 목록을 다시 조회한다(팀 합의 11/27).
  */
-export function executeTransfer(billingMonth: YearMonth, idempotencyKey: string): Promise<TransferExecuteResponse> {
+export function registerTransfer(billingMonth: YearMonth, idempotencyKey: string): Promise<TransferExecuteResponse> {
   return sendWithIdempotency(async () => {
     const res = await api.post<TransferExecuteResponse>(
       '/transfers',
       { billingMonth },
       { headers: idempotencyHeaders(idempotencyKey), timeout: 15_000 },
     )
+    return res.data
+  })
+}
+
+/**
+ * API-PAY-006 이체 승인(DEC-45). 멱등키 필수(승인 확인 창이 열릴 때 만든 키). 202, 승인 커밋 뒤 서버가 은행을 부른다.
+ * 403 SELF_TRANSFER_APPROVAL_NOT_ALLOWED(본인이 등록), 409 TRANSFER_NOT_APPROVABLE(이미 승인됨).
+ */
+export function approveTransfer(transferNo: string, idempotencyKey: string): Promise<Transfer> {
+  return sendWithIdempotency(async () => {
+    const res = await api.post<Transfer>(`/transfers/${transferNo}/approve`, null, {
+      headers: idempotencyHeaders(idempotencyKey),
+      timeout: 15_000,
+    })
     return res.data
   })
 }

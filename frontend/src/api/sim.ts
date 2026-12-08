@@ -123,8 +123,22 @@ export async function createSimTransaction(body: SimTransactionRequest): Promise
   return res.data.item
 }
 
+/** IF-SIM-005 모의 ERP가 받은 전표(같은 전표번호로 받은 요청 수). ERP 증명 장면용(DEC-44) */
+export interface SimErpJournal {
+  entryNo: string
+  entryType: 'NORMAL' | 'REVERSAL'
+  receivedAt: string
+  requestCount: number
+}
+
+export async function getSimErpJournals(entryNo?: string): Promise<SimErpJournal[]> {
+  const res = await simApi.get<{ items: SimErpJournal[] }>(simUrl('erp', '/journals'), { params: entryNo ? { entryNo } : undefined })
+  return res.data.items
+}
+
 export const simKeys = {
   mode: (server: SimServer) => ['sim', 'mode', server] as const,
   cards: ['sim', 'cards'] as const,
   approvals: (cardRefNo?: string) => ['sim', 'approvals', cardRefNo ?? 'all'] as const,
+  erpJournals: ['sim', 'erp-journals'] as const,
 }

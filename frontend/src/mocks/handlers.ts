@@ -12,6 +12,7 @@ import type {
 import { MOCK_PASSWORD, MOCK_USERS, homeSummaryFor, type MockUser } from './data'
 import {
   ACCOUNT_CODES,
+  departmentName,
   ADMIN_MEMBERS,
   memberRoles,
   DEPARTMENTS,
@@ -36,10 +37,14 @@ import {
   type MockClaim,
 } from './db'
 import { allocationResult, cardBillRecon, closingState, homeClosingInfo, startClosing } from './closing'
+import { addAudit, auditHistories, loginState, recordLoginFailure, resetLoginFailure } from './accounts'
+import { budgets, chargeBudgetForClaim, transferBudget } from './budget'
+import { enqueueOutbox, outboxList, receivedJournals } from './erp'
 import { journalById, journalsFor } from './ledger'
 import { simModes } from './sim'
 import {
   advanceTransfers,
+  approveTransfer,
   bankRecon,
   bankReconMismatchTotal,
   executeTransfers,
@@ -164,9 +169,14 @@ export const handlers = [
     await delay(300)
     const body = (await request.json()) as LoginRequest
     const user = MOCK_USERS.find((u) => u.loginId === body.loginId)
-    if (!user || body.password !== MOCK_PASSWORD) {
-      return error(401, 'LOGIN_FAILED', '아이디 또는 비밀번호가 올바르지 않습니다.')
+    // 검사 순서(DEC-47): 사용자 없음 → LOGIN_FAILED(횟수 안 셈) → 잠김 → ACCOUNT_LOCKED(비밀번호 안 봄) → 틀림 → 횟수 +1
+    if (!user) return error(401, 'LOGIN_FAILED', '아이디 또는 비밀번호가 올바르지 않습니다.')
+    const locked = () => error(401, 'ACCOUNT_LOCKED', '로그인 5회 실패로 잠긴 계정입니다. 관리자에게 잠금 해제를 요청해 주세요.')
+    if (loginState(user.id).lockedAt) return locked()
+    if (body.password !== MOCK_PASSWORD) {
+      return recordLoginFailure(user) ? locked() : error(401, 'LOGIN_FAILED', '아이디 또는 비밀번호가 올바르지 않습니다.')
     }
+    resetLoginFailure(user.id)
     const { loginId: _loginId, ...loginUser } = user
     const res: LoginResponse = { accessToken: `${TOKEN_PREFIX}${user.id}`, expiresIn: 7200, user: loginUser }
     return HttpResponse.json(res)
@@ -388,7 +398,7 @@ export const handlers = [
         return tx ? isCanceled(tx) : false
       })
       if (hasCanceled) {
-        return error(409, 'CLAIM_HAS_CANCELED_TRANSACTION', '취소된 카드 내역이 담겨 있습니다. 반려 후 수정해 주세요.')
+        return error(409, 'CLAIM_HAS_CANCELED_TRANSACTION', '취소된 카드 내역이 담겨 있습니다. 취소된 내역을 빼고 다시 상신해 주세요.')
       }
       const approver = approverFor(user)
       if (!approver) {
@@ -473,6 +483,9 @@ export const handlers = [
     if (hasCanceled) {
       return error(409, 'CLAIM_HAS_CANCELED_TRANSACTION', '취소된 카드 내역이 담겨 있습니다. 반려 후 수정해 주세요.')
     }
+    // 예산 차감(DEC-46). 실패하면 승인 전체가 취소되고 결의는 상신 상태로 남는다
+    const charged = chargeBudgetForClaim(claim)
+    if (!charged.ok) return error(charged.status, charged.code, charged.message)
     const decidedAt = now()
     claim.claimStatus = 'APPROVED'
     claim.decidedAt = decidedAt
@@ -480,6 +493,8 @@ export const handlers = [
     claim.journalEntryId = 80 + claim.claimId
     claim.entryNo = `JE${dayjs().format('YYYYMMDD')}${String(claim.journalEntryId).padStart(6, '0')}`
     addHistory(claim, { actionType: 'APPROVE', actorName: user.name, reason: null, actedAt: decidedAt })
+    // 같은 트랜잭션에서 ERP 아웃박스 행(DEC-40)
+    enqueueOutbox({ journalEntryId: claim.journalEntryId, entryNo: claim.entryNo })
     const res: DecisionResponse = {
       claimId: claim.claimId,
       claimStatus: 'APPROVED',
@@ -595,6 +610,12 @@ export const handlers = [
   }),
 
   // ── 모의 서버 모드 (IF-SIM-001). 제어판이 바꾸고 가짜 마감·대사가 본다 ──
+  // IF-SIM-005 모의 ERP 수신 전표(같은 전표번호 요청 수). /sim/:server/mode보다 먼저 둘 필요는 없지만 ERP 전용
+  http.get('/sim/erp/journals', async ({ request }) => {
+    await delay(150)
+    return HttpResponse.json({ items: receivedJournals(new URL(request.url).searchParams.get('entryNo')) })
+  }),
+
   http.get('/sim/:server/mode', ({ params }) => {
     const server = String(params.server) as keyof typeof simModes
     const state = simModes[server]
@@ -633,9 +654,23 @@ export const handlers = [
       if (!billingMonth) {
         return error(400, 'INVALID_REQUEST', '입력값을 확인해 주세요.', [{ field: 'billingMonth', message: '필수입니다.' }])
       }
-      const result = executeTransfers(billingMonth)
+      const result = executeTransfers(billingMonth, user.loginId)
       if (!result.ok) return error(result.status, result.code, result.message)
-      return HttpResponse.json({ billingMonth, transfers: result.transfers }, { status: 202 })
+      // V9: 등록만 하고 은행에는 보내지 않으므로 201(DEC-45)
+      return HttpResponse.json({ billingMonth, transfers: result.transfers }, { status: 201 })
+    })
+  }),
+
+  http.post('/api/transfers/:transferNo/approve', async ({ request, params }) => {
+    await delay(500)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('FINANCE')) return forbidden()
+    const no = String(params.transferNo)
+    return withIdempotency(request, user, `/api/transfers/${no}/approve`, '', () => {
+      const result = approveTransfer(no, user.loginId)
+      if (!result.ok) return error(result.status, result.code, result.message)
+      return HttpResponse.json(result.transfer, { status: 202 })
     })
   }),
 
@@ -644,7 +679,7 @@ export const handlers = [
     const user = currentUser(request)
     if (!user) return unauthorized()
     if (!user.roles.includes('FINANCE')) return forbidden()
-    return HttpResponse.json(transferList(String(new URL(request.url).searchParams.get('month'))))
+    return HttpResponse.json(transferList(String(new URL(request.url).searchParams.get('month')), user.loginId))
   }),
 
   http.get('/api/transfers/:transferNo', async ({ request, params }) => {
@@ -652,7 +687,7 @@ export const handlers = [
     const user = currentUser(request)
     if (!user) return unauthorized()
     if (!user.roles.includes('FINANCE')) return forbidden()
-    const detail = transferDetail(String(params.transferNo))
+    const detail = transferDetail(String(params.transferNo), user.loginId)
     if (!detail) return error(404, 'TRANSFER_NOT_FOUND', '이체를 찾을 수 없습니다.')
     return HttpResponse.json(detail)
   }),
@@ -662,7 +697,7 @@ export const handlers = [
     const user = currentUser(request)
     if (!user) return unauthorized()
     if (!user.roles.includes('FINANCE')) return forbidden()
-    const result = manualInquiry(String(params.transferNo))
+    const result = manualInquiry(String(params.transferNo), user.loginId)
     if (!result.ok) return error(result.status, result.code, result.message)
     return HttpResponse.json(result.transfer)
   }),
@@ -741,6 +776,8 @@ export const handlers = [
         position: m.position,
         roles: memberRoles(m),
         manager: DEPARTMENTS.some((d) => d.managerId === m.memberId),
+        locked: !!loginState(m.memberId).lockedAt,
+        loginFailCount: loginState(m.memberId).failCount,
       }))
     return HttpResponse.json({ page, size, totalCount: list.length, items: list.slice((page - 1) * size, page * size) })
   }),
@@ -766,7 +803,18 @@ export const handlers = [
         { field: 'roles', message: 'EMPLOYEE를 포함한 EMPLOYEE·FINANCE·ADMIN 중에서 골라 주세요.' },
       ])
     }
+    const before = target.storedRoles.join(',')
     target.storedRoles = [...new Set(roles)] as typeof target.storedRoles
+    addAudit({
+      eventType: 'ROLE_CHANGE',
+      targetMemberId: target.memberId,
+      targetLoginId: target.loginId,
+      targetName: target.name,
+      departmentCode: null,
+      beforeValue: before,
+      afterValue: target.storedRoles.join(','),
+      actorLoginId: user.loginId,
+    })
     return HttpResponse.json({ memberId, roles: memberRoles(target) })
   }),
 
@@ -784,7 +832,126 @@ export const handlers = [
         { field: 'memberId', message: '그 부서 소속 사용자만 부서장으로 지정할 수 있습니다.' },
       ])
     }
+    const before = dept.managerId
     dept.managerId = member.memberId
+    addAudit({
+      eventType: 'MANAGER_CHANGE',
+      targetMemberId: member.memberId,
+      targetLoginId: member.loginId,
+      targetName: member.name,
+      departmentCode: dept.departmentCode,
+      beforeValue: before === null ? null : String(before),
+      afterValue: String(member.memberId),
+      actorLoginId: user.loginId,
+    })
     return HttpResponse.json({ departmentCode: dept.departmentCode, managerMemberId: member.memberId })
+  }),
+
+  // ── 부서 예산 (API-BUD-001·002) ──
+  http.get('/api/budgets', async ({ request }) => {
+    await delay(200)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('FINANCE')) return forbidden()
+    const month = new URL(request.url).searchParams.get('month') ?? ''
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+      return error(400, 'INVALID_REQUEST', '입력값을 확인해 주세요.', [{ field: 'month', message: 'YYYY-MM 형식으로 입력해 주세요.' }])
+    }
+    const items = budgets
+      .filter((b) => b.month === month)
+      .sort((a, b) => a.departmentCode.localeCompare(b.departmentCode))
+      .map((b) => ({
+        departmentCode: b.departmentCode,
+        departmentName: departmentName(b.departmentCode),
+        budgetAmount: b.budgetAmount,
+        usedAmount: b.usedAmount,
+        balanceAmount: b.balanceAmount,
+      }))
+    return HttpResponse.json({ items })
+  }),
+
+  http.post('/api/budget-transfers', async ({ request }) => {
+    await delay(400)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('FINANCE')) return forbidden()
+    const bodyText = await request.text()
+    return withIdempotency(request, user, '/api/budget-transfers', bodyText, () => {
+      const result = transferBudget(JSON.parse(bodyText || '{}'), user.loginId)
+      if (result.ok) {
+        const { ok: _ok, ...body } = result
+        return HttpResponse.json(body, { status: 201 })
+      }
+      if ('field' in result) return error(400, 'INVALID_REQUEST', '입력값을 확인해 주세요.', [{ field: result.field, message: result.message }])
+      return error(result.status, result.code, result.message)
+    })
+  }),
+
+  // ── ERP 전송 현황 (API-ERP-001) ──
+  http.get('/api/erp-outbox', async ({ request }) => {
+    await delay(200)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('FINANCE')) return forbidden()
+    const q = new URL(request.url).searchParams
+    const status = q.get('status')
+    if (status && !['PENDING', 'SENT', 'RETRY_WAIT'].includes(status)) {
+      return error(400, 'INVALID_REQUEST', '입력값을 확인해 주세요.', [{ field: 'status', message: '알 수 없는 전송 상태입니다.' }])
+    }
+    const page = Number(q.get('page') ?? 1)
+    const size = Number(q.get('size') ?? 20)
+    if (page < 1 || size < 1 || size > 100) {
+      return error(400, 'INVALID_REQUEST', '입력값을 확인해 주세요.', [{ field: page < 1 ? 'page' : 'size', message: '범위를 벗어났습니다.' }])
+    }
+    const list = outboxList(status)
+    return HttpResponse.json({ page, size, totalCount: list.length, items: list.slice((page - 1) * size, page * size) })
+  }),
+
+  // API-ADM-004 잠금 해제(DEC-47). 멱등키 없음: 두 번째는 409 ACCOUNT_NOT_LOCKED
+  http.put('/api/admin/members/:memberId/unlock', async ({ request, params }) => {
+    await delay(300)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('ADMIN')) return forbidden()
+    const target = ADMIN_MEMBERS.find((m) => m.memberId === Number(params.memberId))
+    if (!target) return error(404, 'NOT_FOUND', '요청한 정보를 찾을 수 없습니다.')
+    const state = loginState(target.memberId)
+    if (!state.lockedAt) return error(409, 'ACCOUNT_NOT_LOCKED', '잠긴 계정이 아닙니다.')
+    state.lockedAt = null
+    state.failCount = 0
+    addAudit({
+      eventType: 'ACCOUNT_UNLOCK',
+      targetMemberId: target.memberId,
+      targetLoginId: target.loginId,
+      targetName: target.name,
+      departmentCode: null,
+      beforeValue: 'LOCKED',
+      afterValue: 'UNLOCKED',
+      actorLoginId: user.loginId,
+    })
+    return HttpResponse.json({ memberId: target.memberId, locked: false, loginFailCount: 0 })
+  }),
+
+  // API-ADM-005 사용자 감사 이력(최근 순)
+  http.get('/api/admin/member-audit-histories', async ({ request }) => {
+    await delay(200)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('ADMIN')) return forbidden()
+    const q = new URL(request.url).searchParams
+    const eventType = q.get('eventType')
+    if (eventType && !['ROLE_CHANGE', 'MANAGER_CHANGE', 'ACCOUNT_LOCK', 'ACCOUNT_UNLOCK'].includes(eventType)) {
+      return error(400, 'INVALID_REQUEST', '입력값을 확인해 주세요.', [{ field: 'eventType', message: '알 수 없는 이력 구분입니다.' }])
+    }
+    const memberId = q.get('memberId') ? Number(q.get('memberId')) : null
+    const page = Number(q.get('page') ?? 1)
+    const size = Number(q.get('size') ?? 20)
+    if (page < 1 || size < 1 || size > 100) {
+      return error(400, 'INVALID_REQUEST', '입력값을 확인해 주세요.', [{ field: page < 1 ? 'page' : 'size', message: '범위를 벗어났습니다.' }])
+    }
+    const list = auditHistories
+      .filter((h) => (!eventType || h.eventType === eventType) && (memberId === null || h.targetMemberId === memberId))
+      .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt) || b.auditHistoryId - a.auditHistoryId)
+    return HttpResponse.json({ page, size, totalCount: list.length, items: list.slice((page - 1) * size, page * size) })
   }),
 ]

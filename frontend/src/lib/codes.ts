@@ -3,6 +3,7 @@ import type {
   ClaimStatus,
   ClosingStatus,
   EntryType,
+  MemberAuditEvent,
   MismatchReason,
   OutboxStatus,
   Role,
@@ -37,6 +38,14 @@ export const ROLE_LABEL: Record<Role, string> = {
   ADMIN: '관리자',
 }
 
+/** 사용자 감사 이력 구분(코드값 MEMBER_AUDIT_EVENT, DEC-47) */
+export const MEMBER_AUDIT_EVENT: Record<MemberAuditEvent, CodeInfo> = {
+  ROLE_CHANGE: { label: '권한 변경', color: 'blue' },
+  MANAGER_CHANGE: { label: '부서장 지정', color: 'purple' },
+  ACCOUNT_LOCK: { label: '계정 잠금', color: 'error' },
+  ACCOUNT_UNLOCK: { label: '잠금 해제', color: 'success' },
+}
+
 export const CLAIM_STATUS: Record<ClaimStatus, CodeInfo> = {
   DRAFT: { label: '작성 중', color: 'default' },
   SUBMITTED: { label: '상신', color: 'processing' },
@@ -68,7 +77,7 @@ export const CLOSING_STATUS: Record<ClosingStatus, CodeInfo> = {
 }
 
 export const TRANSFER_STATUS: Record<TransferStatus, CodeInfo> = {
-  PENDING: { label: '대기', color: 'default' },
+  PENDING: { label: '승인 대기', color: 'purple' },
   REQUESTED: { label: '요청함', color: 'processing' },
   PROCESSING: { label: '처리 중', color: 'warning' },
   DONE: { label: '완료', color: 'success' },
@@ -78,7 +87,7 @@ export const TRANSFER_STATUS: Record<TransferStatus, CodeInfo> = {
 }
 
 export const TRANSFER_EVENT: Record<TransferEvent, string> = {
-  CREATE: '이체 생성',
+  CREATE: '이체 등록',
   REQUEST: '은행 요청',
   RESPONSE: '은행 응답',
   TIMEOUT: '시간 초과·연결 오류',
@@ -102,7 +111,7 @@ export const OUTBOX_STATUS: Record<OutboxStatus, CodeInfo> = {
   RETRY_WAIT: { label: '재시도 대기', color: 'warning' },
 }
 
-/** 카드사 코드 → 이름. 응답에 cardCompanyName이 없는 곳(전표 상세, /sim/cards)에서 쓴다. */
+/** 카드사 코드 → 이름. 응답에 cardCompanyName이 없을 때(/sim/cards, v0.0.8 이전 전표 응답) 쓴다. */
 export const CARD_COMPANY_NAME: Record<string, string> = {
   C01: '모의카드사 A',
   C02: '모의카드사 B',

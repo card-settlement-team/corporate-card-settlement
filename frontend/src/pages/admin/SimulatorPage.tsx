@@ -27,7 +27,9 @@ import {
   Row,
   Select,
   Space,
+  Table,
   Tag,
+  Tooltip,
   Typography,
 } from 'antd'
 import dayjs from 'dayjs'
@@ -38,6 +40,7 @@ import {
   SIM_MODES,
   createSimTransaction,
   getSimCards,
+  getSimErpJournals,
   getSimMode,
   getSimRecentApprovals,
   setSimMode,
@@ -214,6 +217,9 @@ export function SimulatorPage() {
         ))}
       </Row>
 
+      {/* 모의 ERP 수신 전표(IF-SIM-005): ERP가 꺼져 있으면 숨긴다 */}
+      {!modes[2].isError && modes[2].data && <ErpJournalsCard />}
+
       {/* 카드 사용·취소 발생 */}
       <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
         <Col xs={24} xl={16}>
@@ -264,6 +270,71 @@ export function SimulatorPage() {
 }
 
 // ── 서버 한 곳의 모드 ──────────────────────────────
+
+// ── 모의 ERP가 받은 전표(IF-SIM-005, DEC-44) ─────────
+// 기획서 11장 증명: ERP 장애 동안 아웃박스가 같은 전표를 여러 번 보내도 ERP에는 한 건만 저장된다.
+
+function ErpJournalsCard() {
+  const journals = useQuery({
+    queryKey: simKeys.erpJournals,
+    queryFn: () => getSimErpJournals(),
+    refetchInterval: POLL_FAST_MS,
+    retry: false,
+  })
+  const items = journals.data ?? []
+  const resent = items.filter((j) => j.requestCount > 1).length
+  return (
+    <Card
+      className="surface-card"
+      style={{ marginTop: 16 }}
+      title={
+        <Flex align="center" gap={8}>
+          <CloudServerOutlined style={{ color: colors.primary }} /> 모의 ERP가 받은 전표
+        </Flex>
+      }
+      extra={
+        <Typography.Text type="secondary" style={{ fontSize: 13 }}>
+          저장 {items.length}건{resent ? ` · 재전송을 받은 전표 ${resent}건` : ''}
+        </Typography.Text>
+      }
+      styles={{ body: { padding: 0 } }}
+    >
+      {journals.isError ? (
+        <div style={{ padding: 16 }}>
+          <ErrorAlert error={journals.error} />
+        </div>
+      ) : (
+        <Table
+          size="small"
+          rowKey="entryNo"
+          loading={journals.isPending}
+          dataSource={items}
+          pagination={{ pageSize: 5, hideOnSinglePage: true, showSizeChanger: false }}
+          columns={[
+            { title: '전표번호', dataIndex: 'entryNo', render: (v: string) => <span className="num">{v}</span> },
+            { title: '구분', dataIndex: 'entryType', width: 100, render: (v: string) => (v === 'REVERSAL' ? <Tag color="purple">반대 분개</Tag> : <Tag>일반</Tag>) },
+            { title: '처음 받은 시각', dataIndex: 'receivedAt', width: 170, render: (v: string) => <span className="num">{formatDateTime(v)}</span> },
+            {
+              title: '받은 요청',
+              dataIndex: 'requestCount',
+              width: 200,
+              align: 'right',
+              render: (v: number) =>
+                v > 1 ? (
+                  <Tooltip title="같은 전표번호로 여러 번 왔지만 한 번만 저장했어요(멱등)">
+                    <Tag color="gold">{v}번 받음 · 저장 1건</Tag>
+                  </Tooltip>
+                ) : (
+                  <span className="num">1번</span>
+                ),
+            },
+          ]}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="아직 받은 전표가 없어요. 결의를 승인하면 10초 안에 들어와요." /> }}
+        />
+      )}
+    </Card>
+  )
+}
 
 function ModeCard({
   server,

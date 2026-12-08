@@ -9,6 +9,8 @@ const STORAGE_KEY = 'ccs.session'
 export interface Session {
   token: string
   user: LoginUser
+  /** 로그인할 때 쓴 ID. 응답 user에는 없어서 따로 둔다(이체 등록자 createdBy와 비교) */
+  loginId?: string
   /** epoch ms */
   expiresAt: number
 }
@@ -49,10 +51,11 @@ export function getToken(): string | null {
   return getSession()?.token ?? null
 }
 
-export function saveSession(res: LoginResponse) {
+export function saveSession(res: LoginResponse, loginId?: string) {
   current = {
     token: res.accessToken,
     user: res.user,
+    loginId,
     expiresAt: Date.now() + res.expiresIn * 1000,
   }
   lastLogoutReason = null

@@ -1,7 +1,7 @@
 import { api } from './client'
-import type { MemberAdminItem, Page, Role } from './types'
+import type { MemberAdminItem, MemberAuditEvent, MemberAuditHistory, Page, Role, UnlockResponse } from './types'
 
-// 사용자·조직도 관리 (백엔드 B, API-ADM-001~003). ADMIN 전용
+// 사용자·조직도 관리 (백엔드 B, API-ADM-001~005). ADMIN 전용
 
 /** API-ADM-001 사용자 목록. roles의 APPROVER는 부서장이면 서버가 계산해 넣는다 */
 export async function getMembers(query: { departmentCode?: string; page?: number; size?: number }): Promise<Page<MemberAdminItem>> {
@@ -24,7 +24,25 @@ export async function setDepartmentManager(departmentCode: string, memberId: num
   return res.data
 }
 
+/** API-ADM-004 잠금 해제(DEC-47). 잠기지 않았으면 409 ACCOUNT_NOT_LOCKED(두 번 누른 경우) */
+export async function unlockMember(memberId: number): Promise<UnlockResponse> {
+  const res = await api.put<UnlockResponse>(`/admin/members/${memberId}/unlock`)
+  return res.data
+}
+
+/** API-ADM-005 사용자 감사 이력(권한 변경·부서장 지정·잠금·해제). 최근 순 */
+export async function getAuditHistories(query: {
+  memberId?: number
+  eventType?: MemberAuditEvent
+  page?: number
+  size?: number
+}): Promise<Page<MemberAuditHistory>> {
+  const res = await api.get<Page<MemberAuditHistory>>('/admin/member-audit-histories', { params: query })
+  return res.data
+}
+
 export const adminKeys = {
   all: ['admin'] as const,
   members: (departmentCode?: string) => ['admin', 'members', departmentCode ?? 'all'] as const,
+  audits: (query: object) => ['admin', 'audits', query] as const,
 }

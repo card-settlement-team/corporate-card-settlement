@@ -75,8 +75,10 @@ api.interceptors.response.use(
   (res) => res,
   (err: AxiosError<ErrorResponse>) => {
     const apiError = toApiError(err)
-    // 토큰 없음·만료 → 로그인 화면. 로그인 실패(LOGIN_FAILED)는 로그인 화면에서 message만 보여 준다.
-    if (apiError.status === 401 && apiError.code !== 'LOGIN_FAILED') {
+    // 토큰 없음·만료 → 로그인 화면. 로그인 요청 자체의 401(LOGIN_FAILED, ACCOUNT_LOCKED)은
+    // 로그인 화면이 message만 보여 준다('만료' 안내가 남지 않게 세션을 건드리지 않는다).
+    const isLoginRequest = err.config?.url === '/auth/login'
+    if (apiError.status === 401 && !isLoginRequest && apiError.code !== 'LOGIN_FAILED') {
       clearSession('expired')
     }
     return Promise.reject(apiError)
