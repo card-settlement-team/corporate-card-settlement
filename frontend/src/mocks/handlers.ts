@@ -36,7 +36,7 @@ import {
   type MockClaim,
 } from './db'
 import { allocationResult, cardBillRecon, closingState, homeClosingInfo, startClosing } from './closing'
-import { loginState, recordLoginFailure, resetLoginFailure } from './accounts'
+import { addAudit, auditHistories, loginState, recordLoginFailure, resetLoginFailure } from './accounts'
 import { chargeBudgetForClaim } from './budget'
 import { journalById, journalsFor } from './ledger'
 import { simModes } from './sim'
@@ -766,6 +766,8 @@ export const handlers = [
         position: m.position,
         roles: memberRoles(m),
         manager: DEPARTMENTS.some((d) => d.managerId === m.memberId),
+        locked: !!loginState(m.memberId).lockedAt,
+        loginFailCount: loginState(m.memberId).failCount,
       }))
     return HttpResponse.json({ page, size, totalCount: list.length, items: list.slice((page - 1) * size, page * size) })
   }),
@@ -791,7 +793,18 @@ export const handlers = [
         { field: 'roles', message: 'EMPLOYEE를 포함한 EMPLOYEE·FINANCE·ADMIN 중에서 골라 주세요.' },
       ])
     }
+    const before = target.storedRoles.join(',')
     target.storedRoles = [...new Set(roles)] as typeof target.storedRoles
+    addAudit({
+      eventType: 'ROLE_CHANGE',
+      targetMemberId: target.memberId,
+      targetLoginId: target.loginId,
+      targetName: target.name,
+      departmentCode: null,
+      beforeValue: before,
+      afterValue: target.storedRoles.join(','),
+      actorLoginId: user.loginId,
+    })
     return HttpResponse.json({ memberId, roles: memberRoles(target) })
   }),
 
@@ -809,7 +822,66 @@ export const handlers = [
         { field: 'memberId', message: '그 부서 소속 사용자만 부서장으로 지정할 수 있습니다.' },
       ])
     }
+    const before = dept.managerId
     dept.managerId = member.memberId
+    addAudit({
+      eventType: 'MANAGER_CHANGE',
+      targetMemberId: member.memberId,
+      targetLoginId: member.loginId,
+      targetName: member.name,
+      departmentCode: dept.departmentCode,
+      beforeValue: before === null ? null : String(before),
+      afterValue: String(member.memberId),
+      actorLoginId: user.loginId,
+    })
     return HttpResponse.json({ departmentCode: dept.departmentCode, managerMemberId: member.memberId })
+  }),
+
+  // API-ADM-004 잠금 해제(DEC-47). 멱등키 없음: 두 번째는 409 ACCOUNT_NOT_LOCKED
+  http.put('/api/admin/members/:memberId/unlock', async ({ request, params }) => {
+    await delay(300)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('ADMIN')) return forbidden()
+    const target = ADMIN_MEMBERS.find((m) => m.memberId === Number(params.memberId))
+    if (!target) return error(404, 'NOT_FOUND', '요청한 정보를 찾을 수 없습니다.')
+    const state = loginState(target.memberId)
+    if (!state.lockedAt) return error(409, 'ACCOUNT_NOT_LOCKED', '잠긴 계정이 아닙니다.')
+    state.lockedAt = null
+    state.failCount = 0
+    addAudit({
+      eventType: 'ACCOUNT_UNLOCK',
+      targetMemberId: target.memberId,
+      targetLoginId: target.loginId,
+      targetName: target.name,
+      departmentCode: null,
+      beforeValue: 'LOCKED',
+      afterValue: 'UNLOCKED',
+      actorLoginId: user.loginId,
+    })
+    return HttpResponse.json({ memberId: target.memberId, locked: false, loginFailCount: 0 })
+  }),
+
+  // API-ADM-005 사용자 감사 이력(최근 순)
+  http.get('/api/admin/member-audit-histories', async ({ request }) => {
+    await delay(200)
+    const user = currentUser(request)
+    if (!user) return unauthorized()
+    if (!user.roles.includes('ADMIN')) return forbidden()
+    const q = new URL(request.url).searchParams
+    const eventType = q.get('eventType')
+    if (eventType && !['ROLE_CHANGE', 'MANAGER_CHANGE', 'ACCOUNT_LOCK', 'ACCOUNT_UNLOCK'].includes(eventType)) {
+      return error(400, 'INVALID_REQUEST', '입력값을 확인해 주세요.', [{ field: 'eventType', message: '알 수 없는 이력 구분입니다.' }])
+    }
+    const memberId = q.get('memberId') ? Number(q.get('memberId')) : null
+    const page = Number(q.get('page') ?? 1)
+    const size = Number(q.get('size') ?? 20)
+    if (page < 1 || size < 1 || size > 100) {
+      return error(400, 'INVALID_REQUEST', '입력값을 확인해 주세요.', [{ field: page < 1 ? 'page' : 'size', message: '범위를 벗어났습니다.' }])
+    }
+    const list = auditHistories
+      .filter((h) => (!eventType || h.eventType === eventType) && (memberId === null || h.targetMemberId === memberId))
+      .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt) || b.auditHistoryId - a.auditHistoryId)
+    return HttpResponse.json({ page, size, totalCount: list.length, items: list.slice((page - 1) * size, page * size) })
   }),
 ]

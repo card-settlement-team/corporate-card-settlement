@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import { cardTransactions, DEPARTMENTS, type MockClaim } from './db'
+import { cardTransactions, type MockClaim } from './db'
 
 // 가짜 부서 예산(DEC-41·43·46).
 // - 예산액은 처음 배정액이라 바뀌지 않고, 잔액은 승인(−)·반대 분개(+)·예산 이동(±)으로 바뀐다.
@@ -51,10 +51,6 @@ function seed() {
   }
 }
 seed()
-
-export function departmentName(code: string) {
-  return DEPARTMENTS.find((d) => d.departmentCode === code)?.departmentName ?? code
-}
 
 export function findBudget(month: string, departmentCode: string) {
   return budgets.find((b) => b.month === month && b.departmentCode === departmentCode)

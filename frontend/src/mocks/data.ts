@@ -39,7 +39,7 @@ export const MOCK_USERS: MockUser[] = [
   },
   {
     // 이체 2인 승인 시연용 두 번째 재무 담당자(DEC-45: lee.finance 등록 → park.finance 승인)
-    id: 21,
+    id: 23,
     loginId: 'park.finance',
     name: '박재무',
     departmentCode: 'D300',

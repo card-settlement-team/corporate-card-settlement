@@ -3,6 +3,7 @@ import type {
   ClaimStatus,
   ClosingStatus,
   EntryType,
+  MemberAuditEvent,
   MismatchReason,
   OutboxStatus,
   Role,
@@ -35,6 +36,14 @@ export const ROLE_LABEL: Record<Role, string> = {
   APPROVER: '결재자',
   FINANCE: '재무',
   ADMIN: '관리자',
+}
+
+/** 사용자 감사 이력 구분(코드값 MEMBER_AUDIT_EVENT, DEC-47) */
+export const MEMBER_AUDIT_EVENT: Record<MemberAuditEvent, CodeInfo> = {
+  ROLE_CHANGE: { label: '권한 변경', color: 'blue' },
+  MANAGER_CHANGE: { label: '부서장 지정', color: 'purple' },
+  ACCOUNT_LOCK: { label: '계정 잠금', color: 'error' },
+  ACCOUNT_UNLOCK: { label: '잠금 해제', color: 'success' },
 }
 
 export const CLAIM_STATUS: Record<ClaimStatus, CodeInfo> = {
