@@ -1,5 +1,6 @@
 package com.cardsettlement.transfer.controller;
 
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -7,6 +8,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.cardsettlement.auth.domain.LoginMember;
 import com.cardsettlement.transfer.dto.TransferDetailResponse;
 import com.cardsettlement.transfer.dto.TransferItemResponse;
 import com.cardsettlement.transfer.dto.TransferListResponse;
@@ -17,9 +19,6 @@ import com.cardsettlement.transfer.service.TransferService;
 @RestController
 @RequestMapping("/api/transfers")
 public class TransferController {
-
-    // 로그인 기능이 붙으면 재무 로그인 ID로 바꿈. 이체 실행(POST)은 멱등 기록에 사용자 ID가 필요해 로그인 연동 때 붙임
-    private static final String REQUESTED_BY = "SYSTEM";
 
     private final TransferService transferService;
     private final TransferProcessingService processingService;
@@ -45,7 +44,8 @@ public class TransferController {
     }
 
     @PostMapping("/{transferNo}/inquiry")
-    public TransferItemResponse inquire(@PathVariable String transferNo) {
-        return processingService.inquireManually(transferNo, REQUESTED_BY);
+    public TransferItemResponse inquire(@PathVariable String transferNo,
+                                        @AuthenticationPrincipal LoginMember loginMember) {
+        return processingService.inquireManually(transferNo, loginMember.loginId());
     }
 }

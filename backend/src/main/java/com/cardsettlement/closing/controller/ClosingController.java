@@ -1,6 +1,7 @@
 package com.cardsettlement.closing.controller;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -9,6 +10,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.cardsettlement.auth.domain.LoginMember;
 import com.cardsettlement.closing.dto.AllocationResultResponse;
 import com.cardsettlement.closing.dto.ClosingStatusResponse;
 import com.cardsettlement.closing.service.MonthlyClosingService;
@@ -16,9 +18,6 @@ import com.cardsettlement.closing.service.MonthlyClosingService;
 @RestController
 @RequestMapping("/api/closings")
 public class ClosingController {
-
-    // 로그인 기능이 붙으면 재무 로그인 ID로 바꿈
-    private static final String REQUESTED_BY = "SYSTEM";
 
     private final MonthlyClosingService monthlyClosingService;
 
@@ -28,8 +27,9 @@ public class ClosingController {
 
     @PostMapping("/{month}/runs")
     @ResponseStatus(HttpStatus.ACCEPTED)
-    public ClosingStatusResponse start(@PathVariable String month) {
-        return monthlyClosingService.start(month, REQUESTED_BY);
+    public ClosingStatusResponse start(@PathVariable String month,
+                                      @AuthenticationPrincipal LoginMember loginMember) {
+        return monthlyClosingService.start(month, loginMember.loginId());
     }
 
     @GetMapping("/{month}")
