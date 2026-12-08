@@ -26,8 +26,8 @@ import com.cardsettlement.support.TransferTestSupport;
 import com.jayway.jsonpath.JsonPath;
 
 /**
- * 이체 실행 API를 로그인 토큰, Idempotency-Key 헤더부터 이체 저장, 모의 은행 호출까지 태워 봄.
- * 테스트마다 다른 2021년 9~12월을 씀.
+ * 이체 등록과 승인 API를 로그인 토큰, Idempotency-Key 헤더부터 이체 저장, 모의 은행 호출까지 태워 봄.
+ * 테스트마다 다른 2021년 9~12월, 2018년 10월을 씀.
  */
 class TransferControllerTest extends TransferTestSupport {
 
@@ -60,32 +60,85 @@ class TransferControllerTest extends TransferTestSupport {
     }
 
     @Test
-    @DisplayName("재무가 확정된 달을 이체하면 202 REQUESTED, 같은 키로 다시 보내면 같은 응답이고 이체는 1건이다")
-    void executeAndReplay() throws Exception {
+    @DisplayName("재무가 확정된 달을 등록하면 201 PENDING이고 은행에 보내지 않는다. 같은 키로 다시 보내면 같은 응답이고 이체는 1건이다")
+    void registerAndReplay() throws Exception {
         fixture.confirmedMonth("202109", Map.of("C01", 1_200_000L));
         String key = UUID.randomUUID().toString();
 
-        MvcResult first = execute(finance, key, "2021-09")
-                .andExpect(status().isAccepted())
+        MvcResult first = register(finance, key, "2021-09")
+                .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.billingMonth").value("2021-09"))
                 .andExpect(jsonPath("$.transfers[0].cardCompanyCode").value("C01"))
                 .andExpect(jsonPath("$.transfers[0].amount").value(1_200_000))
-                .andExpect(jsonPath("$.transfers[0].status").value("REQUESTED"))
+                .andExpect(jsonPath("$.transfers[0].status").value("PENDING"))
+                .andExpect(jsonPath("$.transfers[0].createdBy").value(finance.loginId()))
+                .andExpect(jsonPath("$.transfers[0].approvedBy").doesNotExist())
+                .andExpect(jsonPath("$.transfers[0].approvable").value(false))
                 .andReturn();
         String transferNo = JsonPath.read(first.getResponse().getContentAsString(), "$.transfers[0].transferNo");
 
-        execute(finance, key, "2021-09")
-                .andExpect(status().isAccepted())
+        register(finance, key, "2021-09")
+                .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.transfers[0].transferNo").value(transferNo))
-                .andExpect(jsonPath("$.transfers[0].status").value("REQUESTED"));
+                .andExpect(jsonPath("$.transfers[0].status").value("PENDING"));
 
-        assertThat(awaitStatus(transferNo, "DONE")).isEqualTo("DONE");
         assertThat(countTransfers("202109")).isEqualTo(1);
+        assertThat(transferStatus(transferNo)).isEqualTo("PENDING");
+        assertThat(BANK.totalPostCount()).isZero();
         assertThat(appJdbc.queryForObject("SELECT created_by FROM payment_transfer WHERE transfer_no = ?",
                 String.class, transferNo)).isEqualTo(finance.loginId());
         assertThat(appJdbc.queryForObject("SELECT member_id || ':' || created_by || ':' || response_status "
                 + "FROM idempotency_record WHERE idempotency_key = ?", String.class, key))
-                .isEqualTo(finance.memberId() + ":" + finance.loginId() + ":202");
+                .isEqualTo(finance.memberId() + ":" + finance.loginId() + ":201");
+    }
+
+    @Test
+    @DisplayName("등록자가 승인하면 403, 다른 재무가 승인하면 202 REQUESTED 뒤 DONE. 같은 키는 처음 응답, 새 키로 또 승인하면 409, 없는 번호 404")
+    void approveApi() throws Exception {
+        fixture.confirmedMonth("201810", Map.of("C01", 640_000L));
+        FinanceMember approver = fixture.financeMember();
+        MvcResult registered = register(finance, UUID.randomUUID().toString(), "2018-10")
+                .andExpect(status().isCreated()).andReturn();
+        String transferNo = JsonPath.read(registered.getResponse().getContentAsString(), "$.transfers[0].transferNo");
+
+        String selfKey = UUID.randomUUID().toString();
+        approve(finance, selfKey, transferNo)
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("SELF_TRANSFER_APPROVAL_NOT_ALLOWED"));
+        // 4xx는 멱등 기록에 남기지 않음. 같은 키로 다시 보내도 다시 판단해 403
+        approve(finance, selfKey, transferNo)
+                .andExpect(status().isForbidden());
+        assertThat(transferStatus(transferNo)).isEqualTo("PENDING");
+
+        String key = UUID.randomUUID().toString();
+        approve(approver, key, transferNo)
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.transferNo").value(transferNo))
+                .andExpect(jsonPath("$.status").value("REQUESTED"))
+                .andExpect(jsonPath("$.createdBy").value(finance.loginId()))
+                .andExpect(jsonPath("$.approvedBy").value(approver.loginId()))
+                .andExpect(jsonPath("$.approvedAt").value("2026-12-08T10:00:00+09:00"))
+                .andExpect(jsonPath("$.requestedAt").value("2026-12-08T10:00:00+09:00"))
+                .andExpect(jsonPath("$.approvable").value(false));
+        assertThat(awaitStatus(transferNo, "DONE")).isEqualTo("DONE");
+
+        approve(approver, key, transferNo)
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.status").value("REQUESTED"));
+        approve(approver, UUID.randomUUID().toString(), transferNo)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("TRANSFER_NOT_APPROVABLE"));
+        approve(approver, UUID.randomUUID().toString(), "PT20990101999999")
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("TRANSFER_NOT_FOUND"));
+        mockMvc.perform(post("/api/transfers/{transferNo}/approve", transferNo)
+                        .header("Authorization", bearer(approver)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors[0].field").value("Idempotency-Key"));
+
+        assertThat(BANK.postCount(transferNo)).isEqualTo(1);
+        assertThat(appJdbc.queryForObject("SELECT response_status FROM idempotency_record WHERE idempotency_key = ?",
+                Integer.class, key)).isEqualTo(202);
     }
 
     @Test
@@ -95,13 +148,11 @@ class TransferControllerTest extends TransferTestSupport {
         FinanceMember other = fixture.financeMember();
         String key = UUID.randomUUID().toString();
 
-        MvcResult first = execute(finance, key, "2021-10").andExpect(status().isAccepted()).andReturn();
-        execute(other, key, "2021-10")
+        register(finance, key, "2021-10").andExpect(status().isCreated());
+        register(other, key, "2021-10")
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("TRANSFER_ALREADY_EXISTS"));
 
-        String transferNo = JsonPath.read(first.getResponse().getContentAsString(), "$.transfers[0].transferNo");
-        assertThat(awaitStatus(transferNo, "DONE")).isEqualTo("DONE");
         assertThat(countTransfers("202110")).isEqualTo(1);
     }
 
@@ -117,7 +168,7 @@ class TransferControllerTest extends TransferTestSupport {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
                 .andExpect(jsonPath("$.fieldErrors[0].field").value("Idempotency-Key"));
-        execute(finance, "not-a-uuid", "2021-11")
+        register(finance, "not-a-uuid", "2021-11")
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.fieldErrors[0].field").value("Idempotency-Key"));
         mockMvc.perform(post("/api/transfers")
@@ -132,19 +183,18 @@ class TransferControllerTest extends TransferTestSupport {
     }
 
     @Test
-    @DisplayName("확정되지 않은 달은 409 CLOSING_NOT_CONFIRMED, 같은 키로 확정 뒤 다시 보내면 이체된다")
+    @DisplayName("확정되지 않은 달은 409 CLOSING_NOT_CONFIRMED, 같은 키로 확정 뒤 다시 보내면 등록된다")
     void notConfirmedMonth() throws Exception {
         String key = UUID.randomUUID().toString();
 
-        execute(finance, key, "2021-12")
+        register(finance, key, "2021-12")
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("CLOSING_NOT_CONFIRMED"));
 
         fixture.confirmedMonth("202112", Map.of("C01", 80_000L));
-        MvcResult retried = execute(finance, key, "2021-12").andExpect(status().isAccepted()).andReturn();
+        register(finance, key, "2021-12").andExpect(status().isCreated());
 
-        String transferNo = JsonPath.read(retried.getResponse().getContentAsString(), "$.transfers[0].transferNo");
-        assertThat(awaitStatus(transferNo, "DONE")).isEqualTo("DONE");
+        assertThat(countTransfers("202112")).isEqualTo(1);
     }
 
     @Test
@@ -159,6 +209,11 @@ class TransferControllerTest extends TransferTestSupport {
                         .content("{\"billingMonth\":\"2021-12\"}"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mockMvc.perform(post("/api/transfers/{transferNo}/approve", "PT20990101999999")
+                        .header("Authorization", "Bearer " + jwtTokenProvider.createToken(employeeId))
+                        .header("Idempotency-Key", UUID.randomUUID().toString()))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
         mockMvc.perform(post("/api/transfers")
                         .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -166,12 +221,18 @@ class TransferControllerTest extends TransferTestSupport {
                 .andExpect(status().isUnauthorized());
     }
 
-    private ResultActions execute(FinanceMember member, String key, String billingMonth) throws Exception {
+    private ResultActions register(FinanceMember member, String key, String billingMonth) throws Exception {
         return mockMvc.perform(post("/api/transfers")
                 .header("Authorization", bearer(member))
                 .header("Idempotency-Key", key)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"billingMonth\":\"" + billingMonth + "\"}"));
+    }
+
+    private ResultActions approve(FinanceMember member, String key, String transferNo) throws Exception {
+        return mockMvc.perform(post("/api/transfers/{transferNo}/approve", transferNo)
+                .header("Authorization", bearer(member))
+                .header("Idempotency-Key", key));
     }
 
     private String bearer(FinanceMember member) {

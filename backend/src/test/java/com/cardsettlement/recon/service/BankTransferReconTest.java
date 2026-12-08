@@ -34,9 +34,9 @@ import com.cardsettlement.support.FakeBankServer.RequestMode;
 import com.cardsettlement.support.TransferFixture;
 import com.cardsettlement.support.TransferFixture.FinanceMember;
 import com.cardsettlement.support.TransferTestSupport;
-import com.cardsettlement.transfer.dto.TransferExecuteRequest;
-import com.cardsettlement.transfer.dto.TransferExecuteResponse;
 import com.cardsettlement.transfer.dto.TransferItemResponse;
+import com.cardsettlement.transfer.dto.TransferRegisterRequest;
+import com.cardsettlement.transfer.dto.TransferRegisterResponse;
 import com.cardsettlement.transfer.service.TransferProcessingService;
 import com.cardsettlement.transfer.service.TransferService;
 
@@ -70,12 +70,14 @@ class BankTransferReconTest extends TransferTestSupport {
     MockMvc mockMvc;
 
     private FinanceMember finance;
+    private FinanceMember approver;
 
     @BeforeEach
     void setUp() {
         BANK.reset();
         BANK.clock(clock);
         finance = fixture.financeMember();
+        approver = fixture.financeMember();
     }
 
     @AfterAll
@@ -342,10 +344,16 @@ class BankTransferReconTest extends TransferTestSupport {
 
     private List<String> execute(String billingMonth, Map<String, Long> billTotals) {
         fixture.confirmedMonth(billingMonth.replace("-", ""), billTotals);
-        TransferExecuteRequest body = new TransferExecuteRequest(billingMonth);
-        TransferExecuteResponse response = (TransferExecuteResponse) transferService.execute(
+        TransferRegisterRequest body = new TransferRegisterRequest(billingMonth);
+        TransferRegisterResponse response = (TransferRegisterResponse) transferService.register(
                 new IdempotencyRequest(finance.memberId(), finance.loginId(), UUID.randomUUID().toString(), "POST",
                         "/api/transfers", body), body).getBody();
+        // 은행 요청은 다른 재무 담당자의 승인 뒤
+        for (TransferItemResponse transfer : response.transfers()) {
+            transferService.approve(new IdempotencyRequest(approver.memberId(), approver.loginId(),
+                    UUID.randomUUID().toString(), "POST", "/api/transfers/" + transfer.transferNo() + "/approve", null),
+                    transfer.transferNo());
+        }
         return response.transfers().stream().map(TransferItemResponse::transferNo).toList();
     }
 

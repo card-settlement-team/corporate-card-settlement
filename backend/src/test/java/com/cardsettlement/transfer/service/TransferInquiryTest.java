@@ -40,9 +40,9 @@ import com.cardsettlement.support.TransferFixture.FinanceMember;
 import com.cardsettlement.support.TransferTestSupport;
 import com.cardsettlement.transfer.dto.BankTransferRequest;
 import com.cardsettlement.transfer.dto.BankTransferResponse;
-import com.cardsettlement.transfer.dto.TransferExecuteRequest;
-import com.cardsettlement.transfer.dto.TransferExecuteResponse;
 import com.cardsettlement.transfer.dto.TransferItemResponse;
+import com.cardsettlement.transfer.dto.TransferRegisterRequest;
+import com.cardsettlement.transfer.dto.TransferRegisterResponse;
 import com.zaxxer.hikari.HikariDataSource;
 
 /**
@@ -75,12 +75,14 @@ class TransferInquiryTest extends TransferTestSupport {
     ExternalCallClient externalCallClient;
 
     private FinanceMember finance;
+    private FinanceMember approver;
 
     @BeforeEach
     void setUp() {
         BANK.reset();
         clock.setInstant(BASE_TIME);
         finance = fixture.financeMember();
+        approver = fixture.financeMember();
     }
 
     @AfterAll
@@ -370,10 +372,16 @@ class TransferInquiryTest extends TransferTestSupport {
 
     private String executeOne(String billingMonth) {
         fixture.confirmedMonth(billingMonth.replace("-", ""), Map.of("C01", AMOUNT));
-        TransferExecuteRequest body = new TransferExecuteRequest(billingMonth);
-        TransferExecuteResponse response = (TransferExecuteResponse) transferService.execute(
+        TransferRegisterRequest body = new TransferRegisterRequest(billingMonth);
+        TransferRegisterResponse response = (TransferRegisterResponse) transferService.register(
                 new IdempotencyRequest(finance.memberId(), finance.loginId(), UUID.randomUUID().toString(), "POST",
                         "/api/transfers", body), body).getBody();
+        // 은행 요청은 다른 재무 담당자의 승인 뒤
+        for (TransferItemResponse transfer : response.transfers()) {
+            transferService.approve(new IdempotencyRequest(approver.memberId(), approver.loginId(),
+                    UUID.randomUUID().toString(), "POST", "/api/transfers/" + transfer.transferNo() + "/approve", null),
+                    transfer.transferNo());
+        }
         return response.transfers().get(0).transferNo();
     }
 
