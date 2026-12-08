@@ -28,7 +28,10 @@ public record PaymentTransfer(
         LocalDateTime completedAt,
         String bankTransactionNo,
         String bankResultCode,
-        String bankResultMessage) {
+        String bankResultMessage,
+        String createdBy,
+        String approvedBy,
+        LocalDateTime approvedAt) {
 
     public static final String PENDING = "PENDING";
     public static final String REQUESTED = "REQUESTED";
@@ -36,6 +39,11 @@ public record PaymentTransfer(
     public static final String DONE = "DONE";
     public static final String FAILED = "FAILED";
     public static final String MANUAL_CHECK = "MANUAL_CHECK";
+
+    // 화면 승인 버튼용. 실제 승인 때는 잠근 행으로 다시 판단
+    public boolean isApprovableBy(String loginId) {
+        return PENDING.equals(transferStatus) && !createdBy.equals(loginId);
+    }
 
     public boolean isInquirable() {
         return PROCESSING.equals(transferStatus) || MANUAL_CHECK.equals(transferStatus);

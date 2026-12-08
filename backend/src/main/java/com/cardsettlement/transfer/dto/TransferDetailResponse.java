@@ -23,14 +23,18 @@ public record TransferDetailResponse(
         OffsetDateTime completedAt,
         String bankResultCode,
         String bankResultMessage,
+        String createdBy,
+        String approvedBy,
+        OffsetDateTime approvedAt,
+        boolean approvable,
         List<History> history) {
 
     public record History(String eventType, String fromStatus, String toStatus, Integer inquirySeq, Integer httpStatus,
                           String bankResultCode, String detailMessage, OffsetDateTime occurredAt) {
     }
 
-    public static TransferDetailResponse of(PaymentTransfer transfer, List<TransferHistory> histories) {
-        TransferItemResponse item = TransferItemResponse.of(transfer);
+    public static TransferDetailResponse of(PaymentTransfer transfer, List<TransferHistory> histories, String loginId) {
+        TransferItemResponse item = TransferItemResponse.of(transfer, loginId);
         List<History> history = histories.stream()
                 .map(h -> new History(h.eventType(), h.fromStatus(), h.toStatus(), h.inquirySeq(), h.httpStatus(),
                         h.bankResultCode(), h.detailMessage(), TransferItemResponse.toOffset(h.occurredAt())))
@@ -38,6 +42,7 @@ public record TransferDetailResponse(
         return new TransferDetailResponse(item.transferNo(), item.cardCompanyCode(), item.cardCompanyName(),
                 item.billingMonth(), item.amount(), item.depositBankCode(), item.depositAccountNo(), item.status(),
                 item.inquiryCount(), item.lastInquiryAt(), item.nextInquiryAt(), item.requestedAt(),
-                item.completedAt(), item.bankResultCode(), item.bankResultMessage(), history);
+                item.completedAt(), item.bankResultCode(), item.bankResultMessage(), item.createdBy(),
+                item.approvedBy(), item.approvedAt(), item.approvable(), history);
     }
 }

@@ -9,11 +9,12 @@ import com.cardsettlement.transfer.domain.PaymentTransfer;
  */
 public record TransferListResponse(List<TransferItemResponse> items, int processingCount) {
 
-    public static TransferListResponse of(List<PaymentTransfer> transfers) {
+    public static TransferListResponse of(List<PaymentTransfer> transfers, String loginId) {
         int processing = (int) transfers.stream()
                 .filter(t -> PaymentTransfer.REQUESTED.equals(t.transferStatus())
                         || PaymentTransfer.PROCESSING.equals(t.transferStatus()))
                 .count();
-        return new TransferListResponse(transfers.stream().map(TransferItemResponse::of).toList(), processing);
+        List<TransferItemResponse> items = transfers.stream().map(t -> TransferItemResponse.of(t, loginId)).toList();
+        return new TransferListResponse(items, processing);
     }
 }

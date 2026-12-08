@@ -27,7 +27,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 /**
- * Idempotency-Key 요청의 처음 응답을 저장해 같은 키 재요청에 그대로 돌려줌. 결의 생성·상신, 이체 실행이 씀.
+ * Idempotency-Key 요청의 처음 응답을 저장해 같은 키 재요청에 그대로 돌려줌. 결의 생성·상신, 이체 등록·승인이 씀.
  */
 @Component
 public class IdempotencyExecutor {

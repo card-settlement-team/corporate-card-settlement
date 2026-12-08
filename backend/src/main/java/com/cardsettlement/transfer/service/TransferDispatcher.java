@@ -13,7 +13,7 @@ import com.cardsettlement.common.trace.TraceIdFilter;
 import jakarta.annotation.PreDestroy;
 
 /**
- * 커밋된 이체의 은행 요청을 별도 스레드로 보냄. 이체 실행 API는 은행 응답을 기다리지 않고 202로 끝남.
+ * 커밋된 이체의 은행 요청을 별도 스레드로 보냄. 이체 승인 API는 은행 응답을 기다리지 않고 202로 끝남.
  */
 @Component
 public class TransferDispatcher {
@@ -38,7 +38,7 @@ public class TransferDispatcher {
     public void dispatch(List<Long> transferIds, String requestedBy, String traceId) {
         for (Long transferId : transferIds) {
             executor.execute(() -> {
-                // 이체 실행 요청과 은행 호출 헤더·이력에 같은 traceId
+                // 이체 승인 요청과 은행 호출 헤더·이력에 같은 traceId
                 MDC.put(TraceIdFilter.MDC_KEY, traceId != null ? traceId : TraceIdFilter.newTraceId());
                 try {
                     processingService.request(transferId, requestedBy);

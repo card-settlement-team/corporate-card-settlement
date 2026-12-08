@@ -28,11 +28,16 @@ public interface PaymentTransferMapper {
 
     int updateState(TransferUpdate update);
 
+    int updateApproved(@Param("paymentTransferId") long paymentTransferId, @Param("approvedBy") String approvedBy,
+                       @Param("approvedAt") LocalDateTime approvedAt);
+
     int insertHistory(TransferHistory history);
 
     PaymentTransfer selectById(@Param("paymentTransferId") long paymentTransferId);
 
     PaymentTransfer selectByTransferNo(@Param("transferNo") String transferNo);
+
+    PaymentTransfer selectForApproval(@Param("transferNo") String transferNo);
 
     List<PaymentTransfer> selectByMonth(@Param("billingMonth") String billingMonth);
 
