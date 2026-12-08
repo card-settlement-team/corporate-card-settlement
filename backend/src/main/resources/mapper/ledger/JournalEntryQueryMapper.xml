@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cardsettlement.ledger.mapper.JournalEntryQueryMapper">
+
+    <resultMap id="entrySummary" type="com.cardsettlement.ledger.domain.JournalEntrySummary">
+        <constructor>
+            <arg column="journal_entry_id" javaType="_long"/>
+            <arg column="entry_no" javaType="string"/>
+            <arg column="entry_type" javaType="string"/>
+            <arg column="entry_date" javaType="java.time.LocalDate"/>
+            <arg column="accounting_month" javaType="string"/>
+            <arg column="source_claim_id" javaType="_long"/>
+            <arg column="original_entry_id" javaType="java.lang.Long"/>
+            <arg column="reversal_card_transaction_id" javaType="java.lang.Long"/>
+            <arg column="debit_total" javaType="java.math.BigDecimal"/>
+            <arg column="credit_total" javaType="java.math.BigDecimal"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="line" type="com.cardsettlement.ledger.dto.JournalEntryDetailResponse$Line">
+        <constructor>
+            <arg column="line_no" javaType="_int"/>
+            <arg column="account_code" javaType="string"/>
+            <arg column="account_name" javaType="string"/>
+            <arg column="debit_credit_type" javaType="string"/>
+            <arg column="amount" javaType="java.math.BigDecimal"/>
+            <arg column="department_code" javaType="string"/>
+            <arg column="card_company_code" javaType="string"/>
+            <arg column="card_company_name" javaType="string"/>
+            <arg column="card_transaction_id" javaType="java.lang.Long"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="reversalLink" type="com.cardsettlement.ledger.domain.ReversalLink">
+        <constructor>
+            <arg column="original_entry_id" javaType="_long"/>
+            <arg column="journal_entry_id" javaType="_long"/>
+        </constructor>
+    </resultMap>
+
+    <!-- 차대 합계는 저장된 분개 줄에서 매번 다시 더함. 저장 때 검증한 값을 믿지 않고 줄 누락이나 중복을 드러냄 -->
+    <sql id="lineTotals">
+               NVL(SUM(CASE WHEN jl.debit_credit_type = 'D' THEN jl.amount END), 0) AS debit_total,
+               NVL(SUM(CASE WHEN jl.debit_credit_type = 'C' THEN jl.amount END), 0) AS credit_total
+    </sql>
+
+    <select id="countEntries" resultType="long">
+        /* JournalEntryQueryMapper.countEntries */
+        SELECT COUNT(*)
+          FROM journal_entry
+         WHERE accounting_month = #{accountingMonth}
+        <if test="entryType != null">
+           AND entry_type = #{entryType}
+        </if>
+    </select>
+
+    <!-- 전표를 먼저 한 페이지만 자른 뒤 그 전표의 줄만 합산. 같은 날짜는 전표 ID로 순서를 고정해 페이지 사이 중복, 누락 방지 -->
+    <select id="selectEntries" resultMap="entrySummary">
+        /* JournalEntryQueryMapper.selectEntries */
+        SELECT je.journal_entry_id,
+               je.entry_no,
+               je.entry_type,
+               je.entry_date,
+               je.accounting_month,
+               je.source_claim_id,
+               je.original_entry_id,
+               je.reversal_card_transaction_id,
+               <include refid="lineTotals"/>
+          FROM (SELECT journal_entry_id, entry_no, entry_type, entry_date, accounting_month,
+                       source_claim_id, original_entry_id, reversal_card_transaction_id
+                  FROM journal_entry
+                 WHERE accounting_month = #{accountingMonth}
+                <if test="entryType != null">
+                   AND entry_type = #{entryType}
+                </if>
+                 ORDER BY entry_date DESC, journal_entry_id DESC
+                OFFSET #{offset} ROWS FETCH NEXT #{limit} ROWS ONLY) je
+          LEFT JOIN journal_line jl ON jl.journal_entry_id = je.journal_entry_id
+         GROUP BY je.journal_entry_id, je.entry_no, je.entry_type, je.entry_date, je.accounting_month,
+                  je.source_claim_id, je.original_entry_id, je.reversal_card_transaction_id
+         ORDER BY je.entry_date DESC, je.journal_entry_id DESC
+    </select>
+
+    <select id="selectEntry" resultMap="entrySummary">
+        /* JournalEntryQueryMapper.selectEntry */
+        SELECT je.journal_entry_id,
+               je.entry_no,
+               je.entry_type,
+               je.entry_date,
+               je.accounting_month,
+               je.source_claim_id,
+               je.original_entry_id,
+               je.reversal_card_transaction_id,
+               <include refid="lineTotals"/>
+          FROM journal_entry je
+          LEFT JOIN journal_line jl ON jl.journal_entry_id = je.journal_entry_id
+         WHERE je.journal_entry_id = #{journalEntryId}
+         GROUP BY je.journal_entry_id, je.entry_no, je.entry_type, je.entry_date, je.accounting_month,
+                  je.source_claim_id, je.original_entry_id, je.reversal_card_transaction_id
+    </select>
+
+    <select id="selectLines" resultMap="line">
+        /* JournalEntryQueryMapper.selectLines */
+        SELECT jl.line_no,
+               jl.account_code,
+               ac.account_name,
+               jl.debit_credit_type,
+               jl.amount,
+               jl.department_code,
+               jl.card_company_code,
+               cc.card_company_name,
+               jl.card_transaction_id
+          FROM journal_line jl
+          JOIN account_code ac ON ac.account_code = jl.account_code
+          LEFT JOIN card_company cc ON cc.card_company_code = jl.card_company_code
+         WHERE jl.journal_entry_id = #{journalEntryId}
+         ORDER BY jl.line_no
+    </select>
+
+    <select id="selectReversalLinks" resultMap="reversalLink">
+        /* JournalEntryQueryMapper.selectReversalLinks */
+        SELECT original_entry_id,
+               journal_entry_id
+          FROM journal_entry
+         WHERE original_entry_id IN
+        <foreach collection="originalEntryIds" item="originalEntryId" open="(" separator="," close=")">
+               #{originalEntryId}
+        </foreach>
+         ORDER BY journal_entry_id
+    </select>
+</mapper>
