@@ -1,11 +1,13 @@
 package com.cardsettlement.recon.controller;
 
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.cardsettlement.auth.domain.LoginMember;
 import com.cardsettlement.recon.dto.ReconResultResponse;
 import com.cardsettlement.recon.service.BankTransferReconService;
 import com.cardsettlement.recon.service.CardBillReconService;
@@ -13,9 +15,6 @@ import com.cardsettlement.recon.service.CardBillReconService;
 @RestController
 @RequestMapping("/api/reconciliations")
 public class ReconciliationController {
-
-    // 로그인 기능이 붙으면 재무 로그인 ID로 바꿈
-    private static final String RECONCILED_BY = "SYSTEM";
 
     private final CardBillReconService cardBillReconService;
     private final BankTransferReconService bankTransferReconService;
@@ -32,8 +31,9 @@ public class ReconciliationController {
     }
 
     @PostMapping("/bank-transfers")
-    public ReconResultResponse reconcileBankTransfers(@RequestParam String date) {
-        return bankTransferReconService.reconcile(date, RECONCILED_BY);
+    public ReconResultResponse reconcileBankTransfers(@RequestParam String date,
+                                                      @AuthenticationPrincipal LoginMember loginMember) {
+        return bankTransferReconService.reconcile(date, loginMember.loginId());
     }
 
     @GetMapping("/bank-transfers")
