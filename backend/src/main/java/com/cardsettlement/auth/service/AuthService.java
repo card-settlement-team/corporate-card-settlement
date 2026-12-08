@@ -10,7 +10,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import com.cardsettlement.auth.domain.MemberAuthRow;
 import com.cardsettlement.auth.dto.LoginResponse;
@@ -43,7 +42,6 @@ public class AuthService {
         this.clock = clock;
     }
 
-    @Transactional
     public LoginResponse login(String loginId, String password) {
         MemberAuthRow member = authMapper.findByLoginId(loginId).orElse(null);
         // 1. 사용자 없음 / 비활성 -> 횟수 세지 않고 401 LOGIN_FAILED

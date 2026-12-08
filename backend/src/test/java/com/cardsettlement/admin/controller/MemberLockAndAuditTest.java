@@ -8,6 +8,14 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.sql.Timestamp;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,9 +24,11 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 
 import com.cardsettlement.auth.security.JwtTokenProvider;
 import com.cardsettlement.support.OracleTestSupport;
+import com.jayway.jsonpath.JsonPath;
 
 /**
  * DEC-47 통합 증명 테스트: 로그인 5회 실패 잠금, 관리자 잠금 해제, 감사 이력 기록·조회 및 수정 불가(ORA-41900).
@@ -140,6 +150,56 @@ class MemberLockAndAuditTest extends OracleTestSupport {
             owner.update("DELETE FROM member_audit_history WHERE target_member_id = ?", targetId);
             owner.update("DELETE FROM member_role WHERE member_id = ?", targetId);
             owner.update("INSERT INTO member_role (member_id, role_code, created_by) VALUES (?, 'EMPLOYEE', 'SYSTEM')", targetId);
+        }
+    }
+
+    @Test
+    @DisplayName("동일 계정에 틀린 비밀번호로 동시에 10회 로그인 실패해도 풀 고갈 없이 401 응답, 5회 잠금 및 ACCOUNT_LOCK 1건만 남는다")
+    void concurrentTenFailedLoginsLockExactlyOnce() throws Exception {
+        JdbcTemplate owner = ownerJdbc();
+        Long targetId = appJdbc.queryForObject("SELECT member_id FROM member WHERE login_id = 'choi.employee'", Long.class);
+        int threads = 10;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        CountDownLatch ready = new CountDownLatch(threads);
+        CountDownLatch start = new CountDownLatch(1);
+
+        try {
+            List<Future<MvcResult>> futures = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    start.await();
+                    return mockMvc.perform(post("/api/auth/login")
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"loginId\":\"choi.employee\",\"password\":\"wrongpass\"}"))
+                            .andReturn();
+                }));
+            }
+            ready.await();
+            start.countDown();
+
+            for (Future<MvcResult> future : futures) {
+                MvcResult result = future.get();
+                assertThat(result.getResponse().getStatus()).isEqualTo(401);
+                String code = JsonPath.read(result.getResponse().getContentAsString(), "$.code");
+                assertThat(code).isIn("LOGIN_FAILED", "ACCOUNT_LOCKED");
+            }
+
+            Integer failCount = appJdbc.queryForObject(
+                    "SELECT login_fail_count FROM member WHERE member_id = ?", Integer.class, targetId);
+            Timestamp lockedAt = appJdbc.queryForObject(
+                    "SELECT locked_at FROM member WHERE member_id = ?", Timestamp.class, targetId);
+            Integer lockAuditCount = appJdbc.queryForObject(
+                    "SELECT COUNT(*) FROM member_audit_history WHERE target_member_id = ? AND event_type = 'ACCOUNT_LOCK'",
+                    Integer.class, targetId);
+
+            assertThat(failCount).isEqualTo(5);
+            assertThat(lockedAt).isNotNull();
+            assertThat(lockAuditCount).isEqualTo(1);
+        } finally {
+            pool.shutdownNow();
+            owner.update("DELETE FROM member_audit_history WHERE target_member_id = ?", targetId);
+            owner.update("UPDATE member SET login_fail_count = 0, locked_at = NULL WHERE member_id = ?", targetId);
         }
     }
 }
