@@ -48,7 +48,7 @@ public class TransferFixture {
     }
 
     /**
-     * 멱등 기록(idempotency_record.member_id FK)에 쓸 재무 사용자.
+     * 멱등 기록(idempotency_record.member_id FK)에 쓸 재무 사용자. API 테스트에서 토큰으로 쓰도록 FINANCE 권한을 줌.
      */
     public FinanceMember financeMember() {
         long memberId = owner.queryForObject("SELECT seq_member.NEXTVAL FROM DUAL", Long.class);
@@ -58,6 +58,8 @@ public class TransferFixture {
         owner.update("INSERT INTO member (member_id, login_id, password_hash, member_name, department_code, position_name, "
                 + "created_by, updated_by) VALUES (?, ?, 'x', ?, ?, '사원', ?, ?)",
                 memberId, "finance" + memberId, "재무" + memberId, departmentCode, createdBy, createdBy);
+        owner.update("INSERT INTO member_role (member_id, role_code, created_by) VALUES (?, 'FINANCE', ?)",
+                memberId, createdBy);
         return new FinanceMember(memberId, "finance" + memberId);
     }
 
@@ -79,6 +81,7 @@ public class TransferFixture {
         owner.update("DELETE FROM closing_run WHERE created_by = ?", createdBy);
         owner.update("DELETE FROM idempotency_record WHERE member_id IN "
                 + "(SELECT member_id FROM member WHERE created_by = ?)", createdBy);
+        owner.update("DELETE FROM member_role WHERE created_by = ?", createdBy);
         owner.update("DELETE FROM member WHERE created_by = ?", createdBy);
         owner.update("DELETE FROM department WHERE created_by = ?", createdBy);
     }

@@ -1,20 +1,27 @@
 package com.cardsettlement.transfer.controller;
 
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.cardsettlement.auth.domain.LoginMember;
+import com.cardsettlement.common.idempotency.IdempotencyRequest;
 import com.cardsettlement.transfer.dto.TransferDetailResponse;
+import com.cardsettlement.transfer.dto.TransferExecuteRequest;
 import com.cardsettlement.transfer.dto.TransferItemResponse;
 import com.cardsettlement.transfer.dto.TransferListResponse;
 import com.cardsettlement.transfer.dto.TransferPreviewResponse;
 import com.cardsettlement.transfer.service.TransferProcessingService;
 import com.cardsettlement.transfer.service.TransferService;
+
+import jakarta.validation.Valid;
 
 @RestController
 @RequestMapping("/api/transfers")
@@ -26,6 +33,16 @@ public class TransferController {
     public TransferController(TransferService transferService, TransferProcessingService processingService) {
         this.transferService = transferService;
         this.processingService = processingService;
+    }
+
+    @PostMapping
+    public ResponseEntity<?> execute(@RequestHeader("Idempotency-Key") String idempotencyKey,
+                                     @Valid @RequestBody TransferExecuteRequest request,
+                                     @AuthenticationPrincipal LoginMember loginMember) {
+        // 멱등 기록은 사용자별. 같은 키라도 다른 사용자 요청과 섞이지 않음
+        IdempotencyRequest idempotencyRequest = new IdempotencyRequest(loginMember.memberId(), loginMember.loginId(),
+                idempotencyKey, "POST", "/api/transfers", request);
+        return transferService.execute(idempotencyRequest, request);
     }
 
     @GetMapping
