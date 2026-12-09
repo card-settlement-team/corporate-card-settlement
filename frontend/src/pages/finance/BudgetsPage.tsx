@@ -20,7 +20,7 @@ import { useIdempotencyKey } from '../../lib/idempotency'
 // - 예산액은 처음 배정액이라 바뀌지 않는다. 사용액은 결의 승인 때 늘고 카드 취소(반대 분개) 때 줄어든다.
 // - 잔액은 승인(−)·반대 분개(+)·예산 이동(±)으로 바뀐다. 잔액보다 큰 결의는 승인되지 않는다(예산 통제).
 // - 예산 이동 창이 열릴 때 멱등키를 만든다(두 번 눌러도 한 번만 옮겨짐).
-// - 사용액은 백엔드 V10 뒤에 온다. 없으면 '-'로 두고 잔액만 보여 준다.
+// - 사용액은 예산 조회 응답의 usedAmount(박서준, V10 뒤 추가 예정). 없으면 '-'로 두고 잔액만 보여 준다.
 
 /** 잔액이 예산의 이 비율 아래면 '부족 주의' */
 const LOW_RATIO = 0.1
@@ -134,7 +134,7 @@ export function BudgetsPage() {
             unit={hasUsed ? '원' : undefined}
             icon={<PieChartOutlined />}
             tone="violet"
-            hint={hasUsed ? '결의 승인 때 차감, 카드 취소 때 복원' : '예산 통제가 반영되면 보여요'}
+            hint={hasUsed ? '결의 승인 때 차감, 카드 취소 때 복원' : '사용액 조회가 준비되면 보여요'}
           />
         </Col>
         <Col xs={24} sm={12} xl={6}>

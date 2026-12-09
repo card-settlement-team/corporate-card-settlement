@@ -124,7 +124,7 @@ export function SimulatorPage() {
     queries: servers.map((s) => ({
       queryKey: simKeys.mode(s),
       queryFn: () => getSimMode(s),
-      // 모의 ERP는 선택 기능이라 안 떠 있을 수 있다(배포는 503 ERP_NOT_ENABLED, 로컬은 502). 꺼져 있으면 다시 묻지 않는다.
+      // 모의 ERP 컨테이너를 안 띄웠으면(로컬에서 빼고 띄운 경우 등) 502가 온다. 꺼져 있으면 다시 묻지 않는다.
       retry: s === 'erp' ? false : undefined,
       refetchInterval: (q: { state: { status: string } }) => (s === 'erp' && q.state.status === 'error' ? false : POLL_FAST_MS),
     })),
