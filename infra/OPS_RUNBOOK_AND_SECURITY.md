@@ -193,8 +193,36 @@ gh workflow run deploy.yml --ref develop \
 ```
 
 ### 3-3. ERP DB 백업·복구 포함 여부 확인
-- **`infra/scripts/backup-db.sh`**: `pg_dumpall --clean --if-exists`로 실행되므로 **`mock_card`, `mock_bank`, `mock_erp` 3개 DB와 전용 계정이 모두 포함**됩니다.
-- **`infra/scripts/restore-db.sh`**: 복구 전 `mock_card`, `mock_bank`, `mock_erp` 세 DB의 활성 세션을 안전하게 종료(`pg_terminate_backend`)한 뒤 전체 복원합니다.
+- **`infra/scripts/backup-db.sh`**: `pg_dumpall --clean --if-exists`로 실행되므로 **`mock_card`, `mock_bank`, `mock_erp` 3개 DB와 전용 계정이 모두 포함**됩니다. 백업 시작 전 쓰기 서비스(`backend`, `mock-card`, `mock-bank`, `mock-erp`)를 일시 중지해 두 DB 시점을 맞추고, 테이블별 행 수 `manifest_*.txt`를 함께 생성합니다.
+- **`infra/scripts/restore-db.sh`**: 복구 전 `backend`와 `mock-card`, `mock-bank`, `mock-erp` 3개 모의 서버를 모두 중지한 뒤 복구하며, `psql` 로그의 예상 외 `ERROR:` 검출 및 `flyway_schema_history`·매니페스트 행 수 대조 검증을 수행합니다.
+
+### 3-4. 배포 실패 시 DB 복구 판단
+Oracle은 DDL(`CREATE`/`ALTER`)이 실행 즉시 자동 커밋되므로, Flyway 마이그레이션이 중간에 실패하면 **앱 이미지 롤백과 DB 상태 복구는 별개**로 판단해야 합니다. (`deploy.sh`는 실패 시 앱 이미지만 직전 `:rollback` 스냅샷으로 되돌리고 `${DEPLOY_STATE_DIR}/last_backup` 경로를 경고로 출력합니다.)
+
+1. **실패한 Flyway 마이그레이션 존재 여부 확인**:
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T oracle-db \
+     sqlplus -s / as sysdba <<'SQL'
+   ALTER SESSION SET CONTAINER = FREEPDB1;
+   SELECT "installed_rank", "version", "description", "success"
+     FROM CCS_OWNER."flyway_schema_history"
+    WHERE "success" = 0;
+   EXIT;
+   SQL
+   ```
+2. **복구 여부 결정**:
+   - `success = 0` 행이 **없으면**: 스키마가 변경되지 않았거나 정상 적용 상태이므로 앱 롤백만으로 충분합니다.
+   - `success = 0` 행이 **1건 이상 있으면**: 반쯤 적용된 DDL이 남아 있으므로 `${DEPLOY_STATE_DIR}/last_backup`에 기록된 직전 백업으로 즉시 DB를 복구합니다.
+     ```bash
+     cat /var/tmp/card-settlement-deploy/last_backup
+     ./infra/scripts/restore-db.sh --confirm \
+       --postgres-backup <POSTGRES_BACKUP> \
+       --oracle-backup   <ORACLE_BACKUP> \
+       --manifest        <MANIFEST>
+     ```
+3. **기존 Staging HTTPS 인증서 및 시연 계정 비밀번호 유지 확인**:
+   - 일반 `deploy.sh` 배포에서는 서버 전용 `docker-compose.override.yml`(Let's Encrypt 인증서 마운트)과 DB 볼륨을 유지하므로 **HTTPS 인증서와 변경된 시연 계정 비밀번호가 그대로 유지**됩니다.
+   - `restore-db.sh` 복구 시에도 `docker-compose.override.yml`은 영향받지 않으므로 HTTPS 인증서는 유지되며, DB는 백업 시점 상태로 돌아가므로 **시연 계정 비밀번호를 변경한 이후에 생성된 백업**으로 복구해야 변경된 비밀번호가 유지됩니다.
 
 ---
 
