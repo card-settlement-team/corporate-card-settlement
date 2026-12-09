@@ -180,11 +180,16 @@ class HomeAdminWebMvcTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
 
-        when(budgetService.listByMonth("2026-12")).thenReturn(new BudgetListResponse(List.of()));
+        when(budgetService.listByMonth("2026-12")).thenReturn(new BudgetListResponse(List.of(
+                new BudgetListResponse.Item("D110", "영업1팀",
+                        BigDecimal.valueOf(5000000), BigDecimal.valueOf(900000), BigDecimal.valueOf(4100000)))));
 
         mockMvc.perform(get("/api/budgets").header("Authorization", financeToken).param("month", "2026-12"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items").isArray());
+                .andExpect(jsonPath("$.items[0].departmentCode").value("D110"))
+                .andExpect(jsonPath("$.items[0].budgetAmount").value(5000000))
+                .andExpect(jsonPath("$.items[0].usedAmount").value(900000))
+                .andExpect(jsonPath("$.items[0].balanceAmount").value(4100000));
     }
 
     @Test

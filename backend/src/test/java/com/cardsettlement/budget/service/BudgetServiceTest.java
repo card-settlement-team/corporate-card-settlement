@@ -32,12 +32,16 @@ class BudgetServiceTest {
     @DisplayName("BUD-001: YYYY-MM을 YYYYMM으로 변환해 부서 예산 목록을 조회한다")
     void listByMonthSuccess() {
         when(budgetMapper.selectBudgetsByMonth("202612")).thenReturn(List.of(
-                new BudgetListResponse.Item("D110", "영업1팀", BigDecimal.valueOf(5000000), BigDecimal.valueOf(4100000))));
+                new BudgetListResponse.Item("D110", "영업1팀",
+                        BigDecimal.valueOf(5000000), BigDecimal.valueOf(900000), BigDecimal.valueOf(4100000))));
 
         BudgetListResponse result = budgetService.listByMonth("2026-12");
 
         assertThat(result.items()).hasSize(1);
         assertThat(result.items().get(0).departmentCode()).isEqualTo("D110");
+        assertThat(result.items().get(0).budgetAmount()).isEqualByComparingTo("5000000");
+        assertThat(result.items().get(0).usedAmount()).isEqualByComparingTo("900000");
+        assertThat(result.items().get(0).balanceAmount()).isEqualByComparingTo("4100000");
     }
 
     @Test

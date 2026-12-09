@@ -9,6 +9,7 @@ public record BudgetListResponse(List<Item> items) {
             String departmentCode,
             String departmentName,
             BigDecimal budgetAmount,
+            BigDecimal usedAmount,
             BigDecimal balanceAmount) {
     }
 }
