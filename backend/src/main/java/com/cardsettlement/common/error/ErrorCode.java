@@ -39,6 +39,7 @@ public enum ErrorCode {
     TRANSFER_NOT_INQUIRABLE(HttpStatus.CONFLICT, "처리 중이거나 수동 확인이 필요한 이체만 다시 조회할 수 있습니다."),
     ACCOUNT_NOT_LOCKED(HttpStatus.CONFLICT, "잠긴 계정이 아닙니다."),
     BUDGET_INSUFFICIENT(HttpStatus.CONFLICT, "예산 잔액이 부족합니다."),
+    BUDGET_NOT_ALLOCATED(HttpStatus.CONFLICT, "해당 월 부서 예산이 배정되지 않았습니다. 재무팀에 문의해 주세요."),
     LOCK_TIMEOUT(HttpStatus.CONFLICT, "다른 처리와 겹쳤습니다. 잠시 후 다시 시도해 주세요."),
     INVALID_CLOSING_MONTH(HttpStatus.BAD_REQUEST, "아직 끝나지 않은 월은 마감할 수 없습니다."),
     IDEMPOTENCY_KEY_REUSED(HttpStatus.CONFLICT, "이미 다른 내용으로 처리된 요청입니다. 화면을 새로 열어 다시 시도해 주세요."),

@@ -7,14 +7,16 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.cardsettlement.budget.service.BudgetControlService;
 import com.cardsettlement.common.error.BusinessException;
 import com.cardsettlement.common.error.ErrorCode;
+import com.cardsettlement.ledger.domain.JournalEntry;
 import com.cardsettlement.ledger.domain.PendingCancel;
 import com.cardsettlement.ledger.dto.ReversalResult;
 import com.cardsettlement.ledger.mapper.JournalEntryMapper;
 
 /**
- * 카드 취소가 들어온 거래의 반대 분개 생성. 카드 내역 수신 주기마다 호출됨.
+ * 카드 취소가 들어온 거래의 반대 분개 생성과 예산 복원. 카드 내역 수신 주기마다 호출됨.
  * 원 승인에 전표가 없으면(결의 전·결재 대기) 만들지 않음. 그 결의는 승인 때 409로 막힘.
  */
 @Service
@@ -24,17 +26,20 @@ public class JournalReversalService {
 
     private final JournalEntryMapper journalEntryMapper;
     private final JournalEntryService journalEntryService;
+    private final BudgetControlService budgetControlService;
     private final TransactionTemplate transactionTemplate;
 
     public JournalReversalService(JournalEntryMapper journalEntryMapper, JournalEntryService journalEntryService,
+                                  BudgetControlService budgetControlService,
                                   PlatformTransactionManager transactionManager) {
         this.journalEntryMapper = journalEntryMapper;
         this.journalEntryService = journalEntryService;
+        this.budgetControlService = budgetControlService;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
     /**
-     * 반대 분개가 없는 취소를 모두 찾아 취소마다 따로 커밋. 마감 중이거나 실패한 건은 남겨 두고 다음 주기에 다시 찾음.
+     * 반대 분개가 없는 취소를 모두 찾아 취소마다 따로 커밋. 마감 중, 예산 행 락 대기 초과, 실패한 건은 남겨 두고 다음 주기에 다시 찾음.
      */
     public ReversalResult reversePendingCancels(String createdBy) {
         int created = 0;
@@ -49,13 +54,18 @@ public class JournalReversalService {
                 continue;
             }
             try {
-                transactionTemplate.executeWithoutResult(status -> journalEntryService.createReversal(cancel, createdBy));
+                // 반대 분개와 예산 복원은 한 트랜잭션. 하나만 커밋되면 사용액이 전표와 어긋남
+                transactionTemplate.executeWithoutResult(status -> {
+                    JournalEntry reversal = journalEntryService.createReversal(cancel, createdBy);
+                    budgetControlService.restore(reversal, createdBy);
+                });
                 created++;
             } catch (DuplicateKeyException e) {
                 // 동시 수신이 같은 취소의 반대 분개를 먼저 커밋함
                 log.info("반대 분개 이미 있음 취소 거래={}", cancel.cancelTransactionId());
             } catch (BusinessException e) {
-                if (e.getErrorCode() == ErrorCode.CLOSING_IN_PROGRESS) {
+                // 예산 행 락 대기 초과도 롤백된 채 남아 다음 주기에 다시 찾음
+                if (e.getErrorCode() == ErrorCode.CLOSING_IN_PROGRESS || e.getErrorCode() == ErrorCode.LOCK_TIMEOUT) {
                     waiting++;
                 } else {
                     log.error("반대 분개 실패 취소 거래={}", cancel.cancelTransactionId(), e);
@@ -69,7 +79,7 @@ public class JournalReversalService {
         }
         ReversalResult result = new ReversalResult(created, waiting, failed);
         if (created + waiting + failed > 0) {
-            log.info("반대 분개 생성={} 마감 대기={} 실패={}", created, waiting, failed);
+            log.info("반대 분개 생성={} 대기={} 실패={}", created, waiting, failed);
         }
         return result;
     }
