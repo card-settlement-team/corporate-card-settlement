@@ -7,6 +7,7 @@
         SELECT db.department_code,
                d.department_name,
                db.budget_amount,
+               db.used_amount,
                db.balance_amount
           FROM department_budget db
           JOIN department d ON d.department_code = db.department_code
