@@ -1,21 +1,44 @@
-# 운영 서버 구축·배포 최종 명령어 및 보안 체크리스트
+# 운영·Staging 서버 구축·배포 최종 런북 및 보안 체크리스트
 
-이 문서는 Ubuntu 22.04/24.04 LTS 운영 서버를 처음 확보한 시점부터 최초 배포, 정기 백업, 장애 진단, GitHub Actions CD 연동까지 실행하는 최종 명령어와 운영 보안 체크리스트를 정리합니다.
+이 문서는 **Staging 후보 서버(AWS Lightsail 서울 리전 `ap-northeast-2`, Ubuntu 24.04 LTS, x86-64, 4 vCPU, RAM 16GB, SSD 320GB)** 기준으로 8개 컨테이너(`oracle-db`, `postgres-db`, `mock-card`, `mock-bank`, `mock-erp`, `backend`, `frontend`, `nginx`)를 구축·배포·백업·운영하는 최종 명령어와 보안 체크리스트를 정리합니다.
+
+> **비용·생성 안내**: 실제 AWS Lightsail 인스턴스 생성 및 유료 결제는 팀 최종 승인 이후 진행합니다.
 
 ---
 
-## 1. 서버 최초 구축부터 배포까지 최종 명령어
+## 1. Staging 후보 서버 사양 및 8개 컨테이너 리소스 배치
 
-### 1단계 — 시스템 기본 설정, Swap 및 Docker/Compose v2 설치 (root / sudo)
+| 항목 | Staging 후보 사양 | 비고 |
+| --- | --- | --- |
+| **클라우드 / 리전** | AWS Lightsail / 서울 (`ap-northeast-2`) | 고정 IP(Static IP) 연결 권장 |
+| **OS / 아키텍처** | Ubuntu 24.04 LTS / `x86_64` (amd64) | `gvenzl/oracle-free:23-slim-faststart` 네이티브 실행 |
+| **CPU / RAM / SSD** | 4 vCPU / 16GB RAM / 320GB SSD | 8개 컨테이너 동시 기동 및 Gradle/Vite 빌드 여유 확보 |
+| **권장 Swap** | 4GB ~ 8GB (`/swapfile`) | 동시 Docker 이미지 빌드 시 메모리 스파이크(OOM) 방지 |
+
+### 기동 대상 8개 컨테이너
+1. `oracle-db` (메인 업무 DB, `FREEPDB1`)
+2. `postgres-db` (모의 서버 공용 DB — `mock_card`, `mock_bank`, `mock_erp` DB·계정 분리)
+3. `mock-card` (`8081`, 내부 전용)
+4. `mock-bank` (`8082`, 내부 전용)
+5. `mock-erp` (`8083`, 내부 전용)
+6. `backend` (`8080`, 내부 전용)
+7. `frontend` (`80`, 내부 전용)
+8. `nginx` (**유일한 외부 노출 포트 `80`, `443`**)
+
+---
+
+## 2. 서버 최초 구축부터 최초 배포까지 명령어
+
+### 2-1. 시스템 기본 설정, Swap 및 Docker/Compose v2 설치 (`root` / `sudo`)
 ```bash
 sudo apt-get update && sudo apt-get upgrade -y
 sudo apt-get install -y ca-certificates curl gnupg git ufw fail2ban certbot
 
-# 8GB RAM 서버일 경우 4GB Swap 구성 (16GB 이상은 선택)
+# 16GB RAM 서버에서도 8개 이미지 동시 빌드 시 OOM 방지를 위해 4GB Swap 구성 권장
 sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
 echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 
-# Docker Engine 24.0+ & Docker Compose v2.24.4+
+# Docker Engine 24.0+ & Docker Compose v2.24.4+ (!reset 지원 필수)
 sudo install -m 0755 -d /etc/apt/keyrings
 curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg
 sudo chmod a+r /etc/apt/keyrings/docker.gpg
@@ -25,7 +48,8 @@ sudo systemctl enable --now docker
 docker --version && docker compose version
 ```
 
-### 2단계 — 배포 전용 계정, 방화벽(UFW), SSH 보안 강화
+### 2-2. 배포 전용 계정, 방화벽(Lightsail + UFW), SSH 보안 강화
+- **AWS Lightsail 콘솔 Networking(방화벽)**: IPv4 인바운드 규칙에 TCP `22`(가능하면 관리자/CI IP 제한), `80`, `443`만 허용하고 나머지 포트(`1521`, `5432`, `8080~8083`, `3000`)는 차단합니다.
 ```bash
 # 배포 전용 계정 생성 및 docker 그룹 추가
 sudo adduser --disabled-password --gecos "" deploy
@@ -36,7 +60,7 @@ sudo tee /home/deploy/.ssh/authorized_keys > /dev/null <<'EOF'
 EOF
 sudo chown deploy:deploy /home/deploy/.ssh/authorized_keys && sudo chmod 600 /home/deploy/.ssh/authorized_keys
 
-# 방화벽: 22, 80, 443만 허용
+# OS 방화벽(UFW): 22, 80, 443만 허용
 sudo ufw default deny incoming && sudo ufw default allow outgoing
 sudo ufw allow 22/tcp && sudo ufw allow 80/tcp && sudo ufw allow 443/tcp
 sudo ufw --force enable && sudo ufw status verbose
@@ -52,13 +76,13 @@ EOF
 sudo sshd -t && sudo systemctl reload ssh
 sudo systemctl enable --now fail2ban
 
-# GitHub Secret DEPLOY_SSH_KNOWN_HOSTS 등록 전 서버 지문 확인
+# GitHub Secret DEPLOY_SSH_KNOWN_HOSTS 등록 전 서버 호스트 키 지문 확인
 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256
 ```
 
-### 3단계 — HTTPS 인증서(Certbot), 저장소 클론 및 `.env` 설정
+### 2-3. HTTPS 인증서(Certbot), 저장소 클론 및 `.env` 설정 (ERP 변수 포함)
 ```bash
-# 도메인 DNS A 레코드 연결 후 인증서 발급
+# 도메인 DNS A 레코드(Lightsail Static IP) 연결 후 인증서 발급
 sudo certbot certonly --standalone -d <YOUR_DOMAIN> -m <ADMIN_EMAIL> --agree-tos --non-interactive
 
 # 저장소 클론 및 .env 생성
@@ -67,8 +91,23 @@ sudo -u deploy git clone https://github.com/card-settlement-team/corporate-card-
 cd /opt/corporate-card-settlement
 sudo -u deploy git checkout develop
 sudo -u deploy cp .env.example .env && sudo -u deploy chmod 600 .env
-# 이후 .env의 모든 change_me_* 값 및 NGINX_SERVER_NAME=<YOUR_DOMAIN> 편집
 
+# JWT_SECRET(48바이트 Base64) 및 랜덤 비밀번호 생성 예시
+openssl rand -base64 48
+```
+
+`.env`에서 반드시 운영 전용 값으로 교체해야 하는 항목(ERP 포함):
+| 분류 | 필수 환경변수 | 비고 |
+| --- | --- | --- |
+| 인증 / JWT | `JWT_SECRET` | 48바이트 이상 랜덤 문자열 |
+| Oracle DB | `ORACLE_PASSWORD`, `DB_OWNER_PASSWORD`, `DB_APP_PASSWORD` | `change_me_*` 잔존 금지 |
+| PostgreSQL | `POSTGRES_SUPERUSER_PASSWORD` | 모의 서버 3개 공용 슈퍼유저 |
+| 모의 카드사 | `MOCK_CARD_DB=mock_card`, `MOCK_CARD_DB_USER=mock_card`, `MOCK_CARD_DB_PASSWORD` | 전용 계정 분리 |
+| 모의 은행 | `MOCK_BANK_DB=mock_bank`, `MOCK_BANK_DB_USER=mock_bank`, `MOCK_BANK_DB_PASSWORD` | 전용 계정 분리 |
+| **모의 ERP** | `MOCK_ERP_PORT=8083`, `MOCK_ERP_DB=mock_erp`, `MOCK_ERP_DB_USER=mock_erp`, `MOCK_ERP_DB_PASSWORD` | 컨테이너 내부 `MOCK_ERP_URL=http://mock-erp:8083`은 `docker-compose.yml`에서 자동 연결 |
+| Nginx / 제어판 | `NGINX_SERVER_NAME=<YOUR_DOMAIN>`, `SIM_BASIC_AUTH_USER`, `SIM_BASIC_AUTH_PASSWORD` | `/sim/**` Basic Auth 자격 증명 |
+
+```bash
 # 운영 TLS 인증서 마운트 (서버 전용, Git 미추적)
 sudo -u deploy tee /opt/corporate-card-settlement/docker-compose.override.yml > /dev/null <<'EOF'
 services:
@@ -90,57 +129,124 @@ sudo chmod +x /etc/letsencrypt/renewal-hooks/deploy/reload-card-settlement-nginx
 sudo certbot renew --dry-run
 ```
 
-### 4단계 — 최초 배포, 헬스체크 진단 및 정기 DB 백업 등록
+### 2-4. 최초 배포, 헬스체크 진단 및 정기 DB 백업 등록
 ```bash
 cd /opt/corporate-card-settlement
 
 # 1. 드라이런 사전 점검
 sudo -u deploy ./infra/scripts/deploy.sh --ref develop --dry-run
 
-# 2. 최초 배포 실행 (7개 컨테이너 빌드·기동·헬스체크)
+# 2. 최초 배포 실행 (8개 컨테이너 빌드·기동·헬스체크)
 sudo -u deploy ./infra/scripts/deploy.sh --ref develop --health-timeout 240
 
-# 3. 전체 서비스 헬스체크 및 장애 진단
+# 3. 전체 8개 서비스 헬스체크 및 장애 진단
 sudo -u deploy ./infra/scripts/healthcheck-diagnose.sh --verbose
 
 # 4. 정기 백업 디렉터리 준비 및 매일 새벽 03:00 cron 등록 (보관 7일)
+#    backup-db.sh는 pg_dumpall을 사용하므로 mock_card, mock_bank, mock_erp DB를 모두 포함해 백업한다.
 sudo install -d -m 700 -o deploy -g deploy /var/backups/card-settlement
 (sudo -u deploy crontab -l 2>/dev/null; echo '0 3 * * * /opt/corporate-card-settlement/infra/scripts/backup-db.sh --backup-dir /var/backups/card-settlement --retention-days 7 >> /var/log/card-settlement-backup.log 2>&1') | sudo -u deploy crontab -
 ```
 
+### 2-5. 빌드 시 메모리 부족(OOM) 대응 방안
+- **1차 예방**: 2-1절의 4GB Swap 활성화 + `docker builder prune -f` 주기적 정리
+- **2차 대응 (순차 빌드)**: 6개 앱 이미지를 동시에 빌드할 때 부하가 집중되면 아래처럼 모의 서버와 백엔드·프론트를 나누어 빌드한 뒤 `deploy.sh`를 실행합니다.
+  ```bash
+  export DOCKER_BUILDKIT=1
+  export COMPOSE_PARALLEL_LIMIT=2
+  docker compose -f docker-compose.yml -f docker-compose.prod.yml build mock-card mock-bank mock-erp
+  docker compose -f docker-compose.yml -f docker-compose.prod.yml build backend frontend nginx
+  sudo -u deploy ./infra/scripts/deploy.sh --ref develop --health-timeout 240
+  ```
+
 ---
 
-## 2. 기존 CD 워크플로(`.github/workflows/deploy.yml`) 연동 확인
+## 3. GitHub Environment · Secrets 설정 및 `deploy-cd` 실행 명령어
 
-| 운영 도구 | CD 연동 방식 | 비고 |
-| --- | --- | --- |
-| `infra/scripts/deploy.sh` | `deploy.yml`에서 SSH `bash -s --`로 직접 호출 | 배포·헬스체크·실패 시 자동 롤백 내장 |
-| `infra/scripts/backup-db.sh` | Flyway 신규 마이그레이션 포함 배포 직전 서버에서 수동/사전 실행 권장 | `deploy.yml`에 강제 결합하지 않아 빠른 배포 유지 |
-| `infra/scripts/healthcheck-diagnose.sh` | 배포 후 수동 진단, cron 모니터링 또는 `deploy.yml` 후속 step으로 바로 호출 가능 (`exit 0/1`) | 장애 시 실패 서비스 로그 자동 출력 |
-| `.github/workflows/frontend-ci.yml` | `frontend/**` 변경 PR/push 시 자동 실행 (`oxlint`, `tsc`, `VITE_USE_MOCK=false` 빌드, Docker 이미지 MSW 미포함 검증) | 기존 `backend-ci`, `mock-*-ci`와 경로 충돌 없음 |
+### 3-1. GitHub Environment 및 Secrets 목록 (`.github/workflows/deploy.yml` 기준)
+- **GitHub Environments**: `staging` (발표/통합 검증용), `production` (운영용 — **Required reviewers** 수동 승인 활성화 권장)
+- 각 Environment에 등록할 **Secrets**:
+  | Secret 이름 | 필수 | 예시 / 설명 |
+  | --- | :---: | --- |
+  | `DEPLOY_HOST` | 필수 | Lightsail Static IP 또는 도메인 |
+  | `DEPLOY_PORT` | 선택 | SSH 포트 (미설정 시 `22`) |
+  | `DEPLOY_USER` | 필수 | `deploy` |
+  | `DEPLOY_SSH_KEY` | 필수 | `deploy` 계정 접속용 Ed25519 개인키 전문 |
+  | `DEPLOY_PATH` | 필수 | `/opt/corporate-card-settlement` (`..` 없는 절대 경로) |
+  | `DEPLOY_SSH_KNOWN_HOSTS` | 필수 | `ssh-keyscan -p 22 -t ed25519 <HOST>` 결과 (사전에 `ssh-keygen -lf` 지문 대조 필수) |
+
+### 3-2. `deploy-cd` 수동 실행 명령어 (`gh` CLI)
+```bash
+# 1) 드라이런 검증 (기본 dry_run=true)
+gh workflow run deploy.yml --ref develop \
+  -f environment=staging \
+  -f target_ref=develop \
+  -f dry_run=true \
+  -f health_timeout=240
+
+# 2) 실제 Staging 배포 실행 (8개 컨테이너 업데이트 + 실패 시 6개 앱 이미지 자동 롤백)
+gh workflow run deploy.yml --ref develop \
+  -f environment=staging \
+  -f target_ref=develop \
+  -f dry_run=false \
+  -f health_timeout=240
+```
+
+### 3-3. ERP DB 백업·복구 포함 여부 확인
+- **`infra/scripts/backup-db.sh`**: `pg_dumpall --clean --if-exists`로 실행되므로 **`mock_card`, `mock_bank`, `mock_erp` 3개 DB와 전용 계정이 모두 포함**됩니다.
+- **`infra/scripts/restore-db.sh`**: 복구 전 `mock_card`, `mock_bank`, `mock_erp` 세 DB의 활성 세션을 안전하게 종료(`pg_terminate_backend`)한 뒤 전체 복원합니다.
 
 ---
 
-## 3. 실제 배포 환경 보안 체크리스트
+## 4. 시연 초기 계정 보안 및 접근 제한 방안
+
+`V5__insert_initial_data.sql`에는 발표 시연용 초기 계정(`admin`, `kim.employee`, `kim.manager`, `finance.lee`, `finance.park`, 공통 비밀번호 `password1234`)이 포함되어 있습니다. 외부 공개 서버(Staging/Production)에 배포할 때는 아래 중 최소 하나 이상을 반드시 적용합니다.
+1. **네트워크 접근 제한 (발표 전 가장 권장)**: Lightsail 방화벽 또는 Nginx `allow`/`deny` 지시어로 팀원·발표장 공인 IP만 `443` 접근 허용
+2. **비밀번호 교체**: 외부 상시 공개 시 시연 계정 비밀번호를 강력한 비밀번호로 변경하거나 테스트 완료 후 서버 중지
+3. **제어판 이중 보호**: `/sim/**` 경로는 Nginx Basic Auth 필수 유지 및 `SIM_BASIC_AUTH_PASSWORD` 랜덤 24자 이상 설정
+
+---
+
+## 5. 실제 배포 환경 보안 체크리스트
 
 ### 네트워크 및 방화벽
-- [ ] 클라우드 보안 그룹 및 UFW에서 인바운드 TCP `22`(가능하면 관리자/CI IP 제한), `80`, `443`만 허용
+- [ ] Lightsail 방화벽 및 UFW에서 인바운드 TCP `22`(관리자/CI IP 제한 권장), `80`, `443`만 허용
 - [ ] `docker compose -f docker-compose.yml -f docker-compose.prod.yml config`에서 `nginx` `80/443` 외 호스트 포트 노출 0건 확인
-- [ ] 외부에서 `/actuator/**`, `/mock-card/**`, `/mock-bank/**`, `/transactions`, `/bills`, `/transfers` 접근 시 `403` 차단 확인
+- [ ] 외부에서 `/actuator/**`, `/mock-card/**`, `/mock-bank/**`, `/mock-erp/**`, `/transactions`, `/bills`, `/transfers`, `/journals` 접근 시 `403` 차단 확인
 
 ### SSH 및 GitHub Actions CD 보안
 - [ ] `PermitRootLogin no`, `PasswordAuthentication no`, Ed25519 키 전용 로그인 및 `fail2ban` 활성화
-- [ ] `DEPLOY_SSH_KNOWN_HOSTS` 등록 전 클라우드 콘솔 등 신뢰 경로에서 `ssh-keygen -lf` 지문 일치 검증
-- [ ] GitHub Environment(`production`)에 **Required reviewers** 수동 승인 규칙 활성화
-- [ ] `deploy-cd` 워크플로 기본값 `dry_run=true` 유지 및 자동 배포 전환 시 팀 합의 후 적용
+- [ ] `DEPLOY_SSH_KNOWN_HOSTS` 등록 전 Lightsail 콘솔에서 `ssh-keygen -lf` 지문 일치 검증
+- [ ] GitHub Environment(`staging`/`production`)에 **Required reviewers** 수동 승인 규칙 활성화
+- [ ] `deploy-cd` 기본값 `dry_run=true` 유지
 
-### TLS, 인증 및 비밀값 관리
-- [ ] `.env` 권한 `600`, Git 미추적 확인, `change_me_*` 플레이스홀더 0건 확인
-- [ ] `JWT_SECRET`(48바이트 랜덤), DB 비밀번호, `SIM_BASIC_AUTH_PASSWORD` 모두 운영 전용 랜덤 값으로 교체
+### TLS, 인증 및 데이터 보호
+- [ ] `.env` 권한 `600`, Git 미추적, `change_me_*` 플레이스홀더 0건 확인 (`MOCK_ERP_DB_PASSWORD` 포함)
 - [ ] Let's Encrypt 인증서 유효 기간 및 `certbot renew --dry-run` 자동 갱신 확인
 - [ ] `/sim/**` 제어판 Basic Auth 미인증 `401`·JWT 단독 `401` 차단 및 `proxy_set_header Authorization ""` 업스트림 헤더 제거 확인
-
-### 시연 초기 계정 및 데이터 보호
-- [ ] 외부 공개 배포 시 `V5__insert_initial_data.sql` 초기 계정(`password1234`)의 비밀번호 교체 또는 IP 화이트리스트 적용
 - [ ] `docker compose down -v` 및 `docker volume prune` 금지 정책 팀 공유
-- [ ] `backup-db.sh` 정기 스케줄 동작 및 `restore-db.sh --confirm` 복구 리허설 확인
+- [ ] `backup-db.sh` 정기 백업(`mock_erp` 포함) 및 `restore-db.sh --confirm` 복구 리허설 확인
+
+---
+
+## 6. 발표 전 `develop → main` PR 생성 및 병합 절차 (사전 준비)
+
+> **주의**: 모든 팀원 PR(백엔드 ERP 아웃박스 포함) 병합 및 12월 11일 최종 E2E 검증이 끝난 뒤 실행합니다.
+
+1. **사전 점검**:
+   ```bash
+   git fetch origin --prune
+   gh pr list --state open   # 미병합 PR 0건 확인
+   gh run list --branch develop --limit 10   # backend-ci, frontend-ci, mock-card-ci, mock-bank-ci, mock-erp-ci 전체 통과 확인
+   ```
+2. **릴리스 PR 생성 (`develop → main`)**:
+   ```bash
+   gh pr create \
+     --base main \
+     --head develop \
+     --title "release: 법인카드 정산 시스템 v1.0.0 발표 배포" \
+     --body "v0.0.14 명세 기준 전체 업무(결의·결재·예산·월마감·대사·이체 2인승인·ERP 연동·감사/잠금) 및 8개 컨테이너 운영 인프라 최종 통합 릴리스"
+   ```
+3. **최종 병합 및 태그 부여**:
+   - 필수 CI 전체 통과 및 팀원 리뷰 승인 확인 후 `gh pr merge <PR_NUM> --merge` (브랜치 보호 우회 금지, `develop` 브랜치 삭제 금지)
+   - 필요 시 `main`에 릴리스 태그(`v1.0.0`) 생성 후 Staging/운영 서버에서 `--ref v1.0.0` 또는 `--ref main`으로 배포 검증
