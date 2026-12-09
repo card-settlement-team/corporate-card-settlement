@@ -42,16 +42,16 @@
 
 ## 3. 카드 대금 이체 2인 승인 시연 절차 (`v0.0.14` 내부 통제)
 
-> 실제 구현 기준(`TransferController` / `TransferService` / `PaymentTransfer`): 승인 대기 상태 코드는 `PENDING`(화면 표기: 승인 대기 / 기획서 명칭: `PENDING_APPROVAL`)이며, 등록과 승인 요청 모두 `Idempotency-Key` 헤더가 필수입니다.
+> 실제 구현 기준(`TransferController` / `TransferService` / `PaymentTransfer`): 승인 대기 상태 코드는 `PENDING`(화면 표기: 승인 대기 / 기획서 명칭: `PENDING_APPROVAL`)이며, 등록과 승인 요청 모두 **유효한 UUID 형식의 `Idempotency-Key` 헤더**가 필수입니다. (신규 요청마다 새 UUID를 발급하고, 동일 요청 재전송 시에만 기존 UUID를 재사용하며, 이체 등록과 승인에는 서로 다른 UUID를 사용합니다.)
 
 | 단계 | 실행 주체 | API / 화면 동작 | 예상 응답 및 검증 포인트 |
 | :---: | --- | --- | --- |
 | **3-1** | `finance.lee` | 이체 대상 미리보기 확인<br>`GET /api/transfers/preview?month=2026-11` | 마감 확정(`CONFIRMED`) 월의 카드사별 청구 총액 확인 (마감 미확정 시 `409 CLOSING_NOT_CONFIRMED`) |
-| **3-2** | `finance.lee` | 이체 등록<br>`POST /api/transfers`<br>Header: `Idempotency-Key: reg-2026-11-01`<br>Body: `{"billingMonth":"2026-11"}` | `201 Created`, `transferStatus = "PENDING"` (승인 대기)<br>※ 이 시점에는 **모의 은행에 이체 요청이 전송되지 않음** (`GET /api/transfers/{transferNo}`에서 `PENDING` 유지 및 은행 요청 이력 미존재 확인) |
-| **3-3** | `finance.lee` | **등록자 본인 승인 시도 (차단 검증)**<br>`POST /api/transfers/{transferNo}/approve`<br>Header: `Idempotency-Key: self-approve-01` | `403 Forbidden`<br>`code = "SELF_TRANSFER_APPROVAL_NOT_ALLOWED"`<br>상태 `PENDING` 유지, 은행 미전송 |
-| **3-4** | `finance.park` | **다른 재무 담당자 승인**<br>`POST /api/transfers/{transferNo}/approve`<br>Header: `Idempotency-Key: park-approve-01` | `202 Accepted` (`PENDING` → `REQUESTED`)<br>커밋 직후(`afterCommit`) 모의 은행 `POST /transfers` 비동기 실행 |
-| **3-5** | `finance.park` | 이체 완료 및 은행 기록 확인<br>`GET /api/transfers/{transferNo}` | `transferStatus = "DONE"`, `approvedBy = "finance.park"`<br>이체 대사(`POST /api/reconciliations/bank-transfers?date=YYYY-MM-DD`)에서 해당 `transferNo` 1건 일치 확인 |
-| **3-6** | `finance.park` | **중복 승인 및 멱등 처리 확인**<br>① 동일 `Idempotency-Key: park-approve-01` 재호출<br>② 새 `Idempotency-Key: park-approve-02` 호출 | ① 최초 `202 Accepted` 응답을 그대로 멱등 재생 (은행 중복 요청 없음)<br>② 이미 승인된 건이므로 `409 Conflict`, `code = "TRANSFER_NOT_APPROVABLE"` 반환 |
+| **3-2** | `finance.lee` | 이체 등록<br>`POST /api/transfers`<br>Header: `Idempotency-Key: 11111111-1111-4111-8111-111111111111`<br>Body: `{"billingMonth":"2026-11"}` | `201 Created`, `status = "PENDING"` (승인 대기)<br>※ 이 시점에는 **모의 은행에 이체 요청이 전송되지 않음** (`GET /api/transfers/{transferNo}`에서 `status = "PENDING"` 유지 및 은행 요청 이력 미존재 확인) |
+| **3-3** | `finance.lee` | **등록자 본인 승인 시도 (차단 검증)**<br>`POST /api/transfers/{transferNo}/approve`<br>Header: `Idempotency-Key: 22222222-2222-4222-8222-222222222222` | `403 Forbidden`<br>`code = "SELF_TRANSFER_APPROVAL_NOT_ALLOWED"`<br>상태 `PENDING` 유지, 은행 미전송 |
+| **3-4** | `finance.park` | **다른 재무 담당자 승인**<br>`POST /api/transfers/{transferNo}/approve`<br>Header: `Idempotency-Key: 33333333-3333-4333-8333-333333333333` | `202 Accepted` (`PENDING` → `REQUESTED`)<br>커밋 직후(`afterCommit`) 모의 은행 `POST /transfers` 비동기 실행 |
+| **3-5** | `finance.park` | 이체 완료 및 은행 기록 확인<br>`GET /api/transfers/{transferNo}` | `status = "DONE"`, `approvedBy = "finance.park"`<br>이체 대사(`POST /api/reconciliations/bank-transfers?date=YYYY-MM-DD`)에서 해당 `transferNo` 1건 일치 확인 |
+| **3-6** | `finance.park` | **중복 승인 및 멱등 처리 확인**<br>① 동일 요청 재전송: `Idempotency-Key: 33333333-3333-4333-8333-333333333333` 재사용<br>② 신규 요청 재승인: 새 `Idempotency-Key: 44444444-4444-4444-8444-444444444444` 호출 | ① 최초 `202 Accepted` 응답을 그대로 멱등 재생 (은행 중복 요청 없음)<br>② 이미 승인된 건이므로 `409 Conflict`, `code = "TRANSFER_NOT_APPROVABLE"` 반환 |
 
 ---
 
