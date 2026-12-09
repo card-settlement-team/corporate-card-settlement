@@ -26,7 +26,7 @@ COMPOSE_ARGS=()
 FAILED_SERVICES=()
 WARNINGS=0
 
-SERVICES=("oracle-db" "postgres-db" "mock-card" "mock-bank" "backend" "frontend" "nginx")
+SERVICES=("oracle-db" "postgres-db" "mock-card" "mock-bank" "mock-erp" "backend" "frontend" "nginx")
 
 ok()   { printf '[OK]   %s\n' "$*"; }
 warn() { WARNINGS=$((WARNINGS + 1)); printf '[WARN] %s\n' "$*" >&2; }
@@ -127,6 +127,14 @@ check_endpoints() {
   fi
 
   if ! docker compose "${COMPOSE_ARGS[@]}" exec -T nginx sh -c \
+    'wget -qO- -T 3 "http://mock-erp:8083/actuator/health" 2>/dev/null | grep -q "\"UP\""' >/dev/null 2>&1; then
+    fail "mock-erp: /actuator/health UP 응답 실패"
+    mark_failed "mock-erp"
+  else
+    ok "mock-erp: /actuator/health UP"
+  fi
+
+  if ! docker compose "${COMPOSE_ARGS[@]}" exec -T nginx sh -c \
     'wget -qS -T 3 --spider "http://backend:8080/api/transfers" 2>&1 | grep -qE "HTTP/1\.[01] (200|400|401)"' >/dev/null 2>&1; then
     fail "backend: /api/transfers 정상 제어 응답(200/400/401) 실패"
     mark_failed "backend"
@@ -198,7 +206,7 @@ main() {
   if [[ "${VERBOSE}" == "true" ]]; then
     print_diagnostics
   fi
-  ok "전체 7개 서비스 헬스체크 통과 (경고 ${WARNINGS}건)"
+  ok "전체 8개 서비스 헬스체크 통과 (경고 ${WARNINGS}건)"
 }
 
 main "$@"

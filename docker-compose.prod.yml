@@ -14,6 +14,9 @@ services:
   mock-bank:
     ports: !reset []
 
+  mock-erp:
+    ports: !reset []
+
   backend:
     ports: !reset []
 

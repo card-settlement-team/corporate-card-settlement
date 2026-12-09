@@ -50,11 +50,13 @@
 | **3. `DELAY`** (은행 응답 지연 처리) | `POST /sim/bank/mode`<br>`{"mode":"DELAY","delayMillis":2000}` | 은행 이체 요청 시 설정 시간(약 2초) 지연 후 타임아웃 이내이면 정상 `DONE` 응답 확인 | `POST /sim/bank/mode`<br>`{"mode":"NORMAL"}` |
 | **4. `NO_RESPONSE`** (응답 불명 및 재조회 복구) | `POST /sim/bank/mode`<br>`{"mode":"NO_RESPONSE","delayMillis":3000}` | 이체 요청 시 클라이언트 타임아웃으로 응답 불명(`UNKNOWN`) 전환, 모의 은행 DB에는 실제 이체 완료 저장 → `NORMAL` 복구 후 `POST /api/transfers/{transferNo}/inquiry` 재조회로 `DONE` 복구 | `POST /sim/bank/mode`<br>`{"mode":"NORMAL"}` 후 수동 재조회 실행 |
 | **5. `BANK_RECORD_DIFF`** (은행 이체 대사 불일치 감지) | `POST /sim/bank/mode`<br>`{"mode":"BANK_RECORD_DIFF","diffAmount":5000,"transferNo":"<이체번호>"}` | `POST /api/reconciliations/bank-transfers?date=YYYY-MM-DD` 실행 → 모의 은행 이체 내역 금액 `+5,000원` 변조 및 대사 `mismatchCount >= 1` 감지 | `POST /sim/bank/mode`<br>`{"mode":"NORMAL"}` 후 은행 이체 대사 재실행 |
+| **6. `ERP FAILURE`** (ERP 장애 및 복구 재전송) | `POST /sim/erp/mode`<br>`{"mode":"FAILURE"}` | `POST /journals` 호출 시 `503 ERP_UNAVAILABLE` 반환(미저장) → `NORMAL` 복구 후 재전송 성공 및 `GET /sim/erp/journals`로 `requestCount` 확인 | `POST /sim/erp/mode`<br>`{"mode":"NORMAL"}` |
 
 ### 비상 복구 절차 (시연 중 장애 모드 잔존 시)
 1. **모의 서버 즉시 정상화**:
    ```bash
    curl -ksS -u "$SIM_AUTH" -X POST "$BASE_URL/sim/card/mode" -H "Content-Type: application/json" -d '{"mode":"NORMAL"}'
    curl -ksS -u "$SIM_AUTH" -X POST "$BASE_URL/sim/bank/mode" -H "Content-Type: application/json" -d '{"mode":"NORMAL"}'
+   curl -ksS -u "$SIM_AUTH" -X POST "$BASE_URL/sim/erp/mode" -H "Content-Type: application/json" -d '{"mode":"NORMAL"}'
    ```
-2. **컨테이너 재시작 초기화**: `mock-card`와 `mock-bank`는 재시작 시(`ApplicationReadyEvent`) 자동으로 `NORMAL` 모드로 초기화되므로, `docker compose restart mock-card mock-bank`로 즉시 복구할 수 있습니다. (데이터 볼륨은 유지되며 절대 `down -v`를 실행하지 않습니다.)
+2. **컨테이너 재시작 초기화**: `mock-card`, `mock-bank`, `mock-erp`는 재시작 시(`ApplicationReadyEvent`) 자동으로 `NORMAL` 모드로 초기화되므로, `docker compose restart mock-card mock-bank mock-erp`로 즉시 복구할 수 있습니다. (데이터 볼륨은 유지되며 절대 `down -v`를 실행하지 않습니다.)
