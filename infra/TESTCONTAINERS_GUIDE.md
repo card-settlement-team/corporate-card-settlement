@@ -11,18 +11,18 @@
 ### 이미지명 및 태그 규칙
 | 서비스 | 로컬 통합 테스트 이미지명 | 기본 포트 | 용도 |
 | --- | --- | :---: | --- |
-| 모의 카드사 | `ccs/mock-card:local` | `8081` | 거래 승인·취소·조회, 월별 청구서, `DUPLICATE`/`WRONG_BILL` |
-| 모의 은행 | `ccs/mock-bank:local` | `8082` | 이체 실행·단건/일자별 조회, `DELAY`/`NO_RESPONSE`/`BANK_RECORD_DIFF` |
-| 모의 ERP | `ccs/mock-erp:local` | `8083` | 전표 수신(`POST /journals`)·조회(`GET /sim/journals`), `FAILURE` |
+| 모의 카드사 | `card-settlement/mock-card:local` | `8081` | 거래 승인·취소·조회, 월별 청구서, `DUPLICATE`/`WRONG_BILL` |
+| 모의 은행 | `card-settlement/mock-bank:local` | `8082` | 이체 실행·단건/일자별 조회, `DELAY`/`NO_RESPONSE`/`BANK_RECORD_DIFF` |
+| 모의 ERP | `card-settlement/mock-erp:local` | `8083` | 전표 수신(`POST /journals`)·조회(`GET /sim/journals`), `FAILURE` |
 
 - **로컬 기본 태그**: `:local` (개발자 로컬 및 수동 검증용)
-- **CI / 커밋 고정 태그 (선택)**: `ccs/mock-card:${GIT_SHA}` 형태로 오버라이드할 수 있도록 테스트 코드에서 시스템 프로퍼티(`-Dmock.card.image=...`)를 지원하는 것을 권장합니다.
+- **CI / 커밋 고정 태그 (선택)**: `card-settlement/mock-card:${GIT_SHA}` 형태로 오버라이드할 수 있도록 테스트 코드에서 시스템 프로퍼티(`-Dmock.card.image=...`)를 지원하는 것을 권장합니다.
 
 ### 이미지 빌드 명령어 (저장소 루트 기준)
 ```bash
-docker build -t ccs/mock-card:local ./mock-card
-docker build -t ccs/mock-bank:local ./mock-bank
-docker build -t ccs/mock-erp:local ./mock-erp
+docker build -t card-settlement/mock-card:local ./mock-card
+docker build -t card-settlement/mock-bank:local ./mock-bank
+docker build -t card-settlement/mock-erp:local ./mock-erp
 ```
 
 ### `backend/build.gradle` 테스트 의존성 확인
@@ -171,7 +171,7 @@ class ExternalMockServersTestcontainersExample {
 
     @Container
     static final GenericContainer<?> MOCK_CARD = new GenericContainer<>(
-            DockerImageName.parse(System.getProperty("mock.card.image", "ccs/mock-card:local")))
+            DockerImageName.parse(System.getProperty("mock.card.image", "card-settlement/mock-card:local")))
             .withNetwork(NETWORK)
             .withNetworkAliases("mock-card")
             .withExposedPorts(8081)
@@ -188,7 +188,7 @@ class ExternalMockServersTestcontainersExample {
 
     @Container
     static final GenericContainer<?> MOCK_BANK = new GenericContainer<>(
-            DockerImageName.parse(System.getProperty("mock.bank.image", "ccs/mock-bank:local")))
+            DockerImageName.parse(System.getProperty("mock.bank.image", "card-settlement/mock-bank:local")))
             .withNetwork(NETWORK)
             .withNetworkAliases("mock-bank")
             .withExposedPorts(8082)
@@ -205,7 +205,7 @@ class ExternalMockServersTestcontainersExample {
 
     @Container
     static final GenericContainer<?> MOCK_ERP = new GenericContainer<>(
-            DockerImageName.parse(System.getProperty("mock.erp.image", "ccs/mock-erp:local")))
+            DockerImageName.parse(System.getProperty("mock.erp.image", "card-settlement/mock-erp:local")))
             .withNetwork(NETWORK)
             .withNetworkAliases("mock-erp")
             .withExposedPorts(8083)
