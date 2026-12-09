@@ -92,6 +92,26 @@ services:
     networks:
       - card-settlement-net
 
+  mock-erp:
+    build:
+      context: ./mock-erp
+    image: card-settlement/mock-erp:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MOCK_ERP_PORT:-8083}:8083"
+    environment:
+      MOCK_ERP_PORT: 8083
+      POSTGRES_HOST: postgres-db
+      POSTGRES_PORT: 5432
+      MOCK_ERP_DB: ${MOCK_ERP_DB:-mock_erp}
+      MOCK_ERP_DB_USER: ${MOCK_ERP_DB_USER:-mock_erp}
+      MOCK_ERP_DB_PASSWORD: ${MOCK_ERP_DB_PASSWORD:?MOCK_ERP_DB_PASSWORD is required}
+    depends_on:
+      postgres-db:
+        condition: service_healthy
+    networks:
+      - card-settlement-net
+
   backend:
     build:
       context: ./backend
@@ -117,6 +137,8 @@ services:
       mock-card:
         condition: service_started
       mock-bank:
+        condition: service_started
+      mock-erp:
         condition: service_started
     networks:
       - card-settlement-net
@@ -153,6 +175,7 @@ services:
       - frontend
       - mock-card
       - mock-bank
+      - mock-erp
     networks:
       - card-settlement-net
 

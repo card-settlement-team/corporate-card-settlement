@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cardsettlement.mock.erp.journal.mapper.ErpJournalMapper">
+
+    <insert id="insertJournal">
+        INSERT INTO erp_journal (
+            entry_no,
+            entry_type,
+            entry_date,
+            accounting_month,
+            original_entry_no,
+            payload,
+            request_hash,
+            request_count,
+            received_at
+        ) VALUES (
+            #{entryNo},
+            #{entryType},
+            #{entryDate},
+            #{accountingMonth},
+            #{originalEntryNo},
+            #{payload},
+            #{requestHash},
+            1,
+            #{receivedAt}
+        )
+    </insert>
+
+    <select id="findByEntryNo" resultType="com.cardsettlement.mock.erp.journal.domain.ErpJournalRecord">
+        SELECT journal_id,
+               entry_no,
+               entry_type,
+               entry_date,
+               accounting_month,
+               original_entry_no,
+               payload,
+               request_hash,
+               request_count,
+               received_at
+        FROM erp_journal
+        WHERE entry_no = #{entryNo}
+    </select>
+
+    <update id="incrementRequestCount">
+        UPDATE erp_journal
+        SET request_count = request_count + 1
+        WHERE entry_no = #{entryNo}
+    </update>
+
+    <select id="findAllForSim" resultType="com.cardsettlement.mock.erp.journal.domain.ErpJournalRecord">
+        SELECT journal_id,
+               entry_no,
+               entry_type,
+               entry_date,
+               accounting_month,
+               original_entry_no,
+               payload,
+               request_hash,
+               request_count,
+               received_at
+        FROM erp_journal
+        <where>
+            <if test="entryNo != null and entryNo != ''">
+                entry_no = #{entryNo}
+            </if>
+        </where>
+        ORDER BY received_at DESC, journal_id DESC
+    </select>
+
+</mapper>

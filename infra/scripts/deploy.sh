@@ -35,6 +35,7 @@ IMAGE_PREFIX="${IMAGE_PREFIX:-card-settlement}"
 APP_IMAGES=(
   "${IMAGE_PREFIX}/mock-card"
   "${IMAGE_PREFIX}/mock-bank"
+  "${IMAGE_PREFIX}/mock-erp"
   "${IMAGE_PREFIX}/backend"
   "${IMAGE_PREFIX}/frontend"
   "${IMAGE_PREFIX}/nginx"
@@ -42,7 +43,7 @@ APP_IMAGES=(
 
 # DB 및 애플리케이션 서비스 목록
 DB_SERVICES=("oracle-db" "postgres-db")
-APP_SERVICES=("mock-card" "mock-bank" "backend" "frontend" "nginx")
+APP_SERVICES=("mock-card" "mock-bank" "mock-erp" "backend" "frontend" "nginx")
 
 PREVIOUS_COMMIT=""
 SNAPSHOT_CREATED="false"
@@ -317,7 +318,7 @@ check_nginx_gateway() {
 
 verify_healthchecks() {
   if [[ "${DRY_RUN}" == "true" ]]; then
-    log "[DRY-RUN] 헬스체크 검증 대상 (timeout=${HEALTH_TIMEOUT}s): oracle-db, postgres-db, mock-card, mock-bank, backend, frontend, nginx(/healthz)"
+    log "[DRY-RUN] 헬스체크 검증 대상 (timeout=${HEALTH_TIMEOUT}s): oracle-db, postgres-db, mock-card, mock-bank, mock-erp, backend, frontend, nginx(/healthz)"
     return 0
   fi
 
@@ -346,6 +347,10 @@ verify_healthchecks() {
       failed_services+=("mock-bank")
     fi
 
+    if ! check_container_healthy "mock-erp" || ! check_actuator_up_via_nginx "http://mock-erp:8083/actuator/health"; then
+      failed_services+=("mock-erp")
+    fi
+
     if ! check_container_healthy "backend" || ! check_backend_ready_via_nginx; then
       failed_services+=("backend")
     fi
@@ -355,7 +360,7 @@ verify_healthchecks() {
     fi
 
     if [[ ${#failed_services[@]} -eq 0 ]]; then
-      log "전체 서비스 헬스체크 통과 (oracle-db, postgres-db, mock-card, mock-bank, backend, frontend, nginx)"
+      log "전체 서비스 헬스체크 통과 (oracle-db, postgres-db, mock-card, mock-bank, mock-erp, backend, frontend, nginx)"
       return 0
     fi
 

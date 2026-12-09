@@ -104,8 +104,8 @@ docker compose logs -f mock-card mock-bank nginx
 - **`/api/**`**: `http://backend:8080` (Docker 내부 DNS)
 - **`/sim/card/**`**: Basic Auth 필수 → `http://mock-card:8081/sim/**`
 - **`/sim/bank/**`**: Basic Auth 필수 → `http://mock-bank:8082/sim/**`
-- **`/sim/erp/**`**: Basic Auth 필수 → 미구현 상태 `503 ERP_NOT_ENABLED`
-- **외부 차단 (`403`)**: `/actuator/**`, `/mock-card/**`, `/mock-bank/**`, `/mock-erp/**`, `/transactions`, `/bills`, `/transfers`
+- **`/sim/erp/**`**: Basic Auth 필수 → `http://mock-erp:8083/sim/**` (`IF-SIM-001` 모드 제어, `IF-SIM-005` 수신 전표 조회)
+- **외부 차단 (`403`)**: `/actuator/**`, `/mock-card/**`, `/mock-bank/**`, `/mock-erp/**`, `/transactions`, `/bills`, `/transfers`, `/journals`
 
 ---
 
