@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cardsettlement.budget.mapper.BudgetUsageMapper">
+
+    <resultMap id="budgetUsage" type="com.cardsettlement.budget.domain.BudgetUsage">
+        <constructor>
+            <arg column="department_code" javaType="string"/>
+            <arg column="budget_month" javaType="string"/>
+            <arg column="usage_amount" javaType="java.math.BigDecimal"/>
+        </constructor>
+    </resultMap>
+
+    <!-- 마감 배부 대상 금액(AllocationMapper.selectTargets)과 같은 식. 반대 분개는 음수 -->
+    <select id="selectExpenseAmount" resultType="java.math.BigDecimal">
+        /* BudgetUsageMapper.selectExpenseAmount */
+        SELECT NVL(SUM(CASE WHEN jl.debit_credit_type = 'D' THEN jl.amount ELSE -jl.amount END), 0)
+          FROM journal_line jl
+          JOIN account_code ac ON ac.account_code = jl.account_code
+         WHERE jl.journal_entry_id = #{journalEntryId}
+           AND ac.account_type = 'EXPENSE'
+    </select>
+
+    <select id="selectUses" resultMap="budgetUsage">
+        /* BudgetUsageMapper.selectUses */
+        SELECT department_code, budget_month, usage_amount
+          FROM budget_usage
+         WHERE journal_entry_id = #{journalEntryId}
+           AND usage_type = 'USE'
+         ORDER BY department_code
+    </select>
+
+    <!-- 원 전표의 반대 분개들이 이미 복원한 합계. 거래별로 따로 취소돼 반대 분개가 여러 장일 수 있음 -->
+    <select id="selectRestoredSums" resultMap="budgetUsage">
+        /* BudgetUsageMapper.selectRestoredSums */
+        SELECT bu.department_code, bu.budget_month, SUM(bu.usage_amount) AS usage_amount
+          FROM budget_usage bu
+          JOIN journal_entry je ON je.journal_entry_id = bu.journal_entry_id
+         WHERE je.original_entry_id = #{originalEntryId}
+           AND bu.usage_type = 'RESTORE'
+         GROUP BY bu.department_code, bu.budget_month
+    </select>
+
+    <!-- 잔액과 사용액을 같은 문장에서 반대로 움직여 '잔액 + 사용액'이 바뀌지 않음 -->
+    <update id="addUsedAmount">
+        /* BudgetUsageMapper.addUsedAmount */
+        UPDATE department_budget
+           SET balance_amount = balance_amount - #{delta},
+               used_amount = used_amount + #{delta},
+               updated_at = SYSTIMESTAMP,
+               updated_by = #{updatedBy}
+         WHERE department_code = #{departmentCode}
+           AND budget_month = #{budgetMonth}
+    </update>
+
+    <!-- (전표, 부서) UNIQUE. 같은 전표가 두 번 반영되면 uk_budget_usage 위반으로 트랜잭션 전체 롤백 -->
+    <insert id="insertUsage">
+        /* BudgetUsageMapper.insertUsage */
+        INSERT INTO budget_usage (
+               budget_usage_id, journal_entry_id, claim_id, department_code, budget_month,
+               usage_type, usage_amount, created_by)
+        VALUES (
+               seq_budget_usage.NEXTVAL, #{journalEntryId}, #{claimId}, #{departmentCode}, #{budgetMonth},
+               #{usageType}, #{usageAmount}, #{createdBy})
+    </insert>
+</mapper>

@@ -29,7 +29,7 @@ class AppAccountPrivilegeTest extends OracleTestSupport {
 
     @ParameterizedTest
     @ValueSource(strings = {"card_transaction", "approval_history", "journal_entry", "journal_line",
-            "allocation_result", "card_bill", "recon_result", "payment_transfer_history"})
+            "allocation_result", "card_bill", "recon_result", "payment_transfer_history", "budget_usage"})
     @DisplayName("수정 불가 테이블은 앱 계정에 SELECT·INSERT만 있고 UPDATE·DELETE는 DB가 거부한다")
     void immutableTablesRejectUpdateAndDelete(String table) {
         List<String> privileges = appJdbc.queryForList(
