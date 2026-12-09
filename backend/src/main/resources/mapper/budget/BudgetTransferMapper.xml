@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cardsettlement.budget.mapper.BudgetTransferMapper">
+
+    <!-- 2초 넘게 기다리면 ORA-00054(23ai). 서비스가 409 LOCK_TIMEOUT으로 돌려줌 -->
+    <select id="selectForUpdate" resultType="com.cardsettlement.budget.domain.DepartmentBudget">
+        /* BudgetTransferMapper.selectForUpdate */
+        SELECT department_code,
+               budget_month,
+               budget_amount,
+               balance_amount
+          FROM department_budget
+         WHERE department_code = #{departmentCode}
+           AND budget_month = #{budgetMonth}
+           FOR UPDATE WAIT 2
+    </select>
+
+    <update id="addBalance">
+        /* BudgetTransferMapper.addBalance */
+        UPDATE department_budget
+           SET balance_amount = balance_amount + #{delta},
+               updated_at = SYSTIMESTAMP,
+               updated_by = #{updatedBy}
+         WHERE department_code = #{departmentCode}
+           AND budget_month = #{budgetMonth}
+    </update>
+
+    <select id="nextBudgetTransferId" resultType="long">
+        /* BudgetTransferMapper.nextBudgetTransferId */
+        SELECT seq_budget_transfer.NEXTVAL FROM DUAL
+    </select>
+
+    <insert id="insertBudgetTransfer">
+        /* BudgetTransferMapper.insertBudgetTransfer */
+        INSERT INTO budget_transfer (
+               budget_transfer_id, budget_month, from_department_code, to_department_code,
+               transfer_amount, transferred_at, created_by)
+        VALUES (
+               #{budgetTransferId}, #{budgetMonth}, #{fromDepartmentCode}, #{toDepartmentCode},
+               #{transferAmount}, #{transferredAt}, #{createdBy})
+    </insert>
+</mapper>
