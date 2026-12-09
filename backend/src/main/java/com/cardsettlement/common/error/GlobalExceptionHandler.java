@@ -6,6 +6,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
@@ -60,6 +61,13 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(NoResourceFoundException.class)
     public ResponseEntity<ErrorResponse> handleNoResource(NoResourceFoundException e) {
         return respond(ErrorCode.NOT_FOUND, null);
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ErrorResponse> handleMethodNotSupported(HttpRequestMethodNotSupportedException e) {
+        // 요청 잘못이 500으로 집계되면 장애 알림과 섞임. 컨트롤러 전에 거절되어 멱등 기록도 남지 않음
+        ResponseEntity<ErrorResponse> response = respond(ErrorCode.METHOD_NOT_ALLOWED, null);
+        return ResponseEntity.status(response.getStatusCode()).headers(e.getHeaders()).body(response.getBody());
     }
 
     @ExceptionHandler(ExternalCallException.class)
