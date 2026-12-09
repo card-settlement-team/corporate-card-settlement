@@ -269,7 +269,7 @@ class MonthlyClosingServiceTest extends OracleTestSupport {
         assertThat(run(runId)).containsEntry("TARGET_COUNT", 2).containsEntry("ALLOCATED_TOTAL_AMOUNT", 2000L);
         long cancel2 = fixture.cancel(claim.cardTransactionIds().get(1), at.plusDays(2));
         ReversalResult result = reversalService.reversePendingCancels("TEST");
-        assertThat(result.waitingForClosingCount()).isGreaterThanOrEqualTo(1);
+        assertThat(result.waitingCount()).isGreaterThanOrEqualTo(1);
         assertThat(OWNER_JDBC.queryForObject("SELECT COUNT(*) FROM journal_entry WHERE reversal_card_transaction_id = ?",
                 Integer.class, cancel2)).isZero();
     }

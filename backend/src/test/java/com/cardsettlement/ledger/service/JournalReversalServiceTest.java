@@ -185,7 +185,7 @@ class JournalReversalServiceTest extends OracleTestSupport {
 
         ReversalResult duringClosing = reversalService.reversePendingCancels("TEST");
 
-        assertThat(duringClosing.waitingForClosingCount()).isGreaterThanOrEqualTo(1);
+        assertThat(duringClosing.waitingCount()).isGreaterThanOrEqualTo(1);
         assertThat(reversalsOf(cancelId)).isEmpty();
 
         OWNER_JDBC.update("UPDATE closing_run SET run_status = 'CONFIRMED' WHERE closing_month = '202509' AND created_by = 'TEST-P4'");

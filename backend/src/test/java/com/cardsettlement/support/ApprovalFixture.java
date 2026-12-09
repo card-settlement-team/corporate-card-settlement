@@ -2,6 +2,8 @@ package com.cardsettlement.support;
 
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -17,6 +19,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 public class ApprovalFixture {
 
     public static final String CARD_COMPANY = "C01";
+    // 승인이 예산을 차감하므로 결의 부서마다 넉넉한 예산을 둠. V7 시연 예산(D100~D140)에 기대지 않음
+    public static final long DEFAULT_BUDGET = 1_000_000_000L;
+
+    private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("yyyyMM");
 
     private final JdbcTemplate owner;
     private final String createdBy;
@@ -63,6 +69,7 @@ public class ApprovalFixture {
                     claimId, transactionId, createdBy, createdBy);
             transactionIds.add(transactionId);
         }
+        defaultBudgets(claimId, departmentCode);
         return new SubmittedClaim(claimId, departmentCode, writerId, approverId, "login" + approverId, cardId, transactionIds);
     }
 
@@ -89,6 +96,39 @@ public class ApprovalFixture {
                 "INSERT INTO expense_claim_allocation (claim_allocation_id, claim_id, department_code, allocation_rate, "
                         + "created_by, updated_by) VALUES (seq_expense_claim_allocation.NEXTVAL, ?, ?, ?, ?, ?)",
                 claimId, departmentCode, rate, createdBy, createdBy));
+        ratesByDepartment.keySet().forEach(departmentCode -> defaultBudgets(claimId, departmentCode));
+    }
+
+    /**
+     * 그 달 부서 예산을 정확히 이 금액으로 둠(예산액 = 잔액, 사용액 0). 예산 통제 테스트가 잔액을 직접 정할 때.
+     */
+    public void budget(String departmentCode, String budgetMonth, long amount) {
+        owner.update("MERGE INTO department_budget b USING (SELECT ? department_code, ? budget_month FROM DUAL) s "
+                + "ON (b.department_code = s.department_code AND b.budget_month = s.budget_month) "
+                + "WHEN MATCHED THEN UPDATE SET budget_amount = ?, balance_amount = ?, used_amount = 0 "
+                + "WHEN NOT MATCHED THEN INSERT (department_code, budget_month, budget_amount, balance_amount, "
+                + "created_by, updated_by) VALUES (s.department_code, s.budget_month, ?, ?, ?, ?)",
+                departmentCode, budgetMonth, amount, amount, amount, amount, createdBy, createdBy);
+    }
+
+    /**
+     * 결의의 거래월부터 3개월 뒤까지. 확정된 달의 거래는 다음 열린 달로 귀속되므로 몇 달 여유를 둠.
+     * 이미 있는 행은 그대로 둠(테스트가 budget()으로 정한 잔액 유지).
+     */
+    private void defaultBudgets(long claimId, String departmentCode) {
+        List<String> months = owner.queryForList("SELECT DISTINCT TO_CHAR(ct.transacted_at, 'YYYYMM') FROM "
+                + "expense_claim_item i JOIN card_transaction ct ON ct.card_transaction_id = i.card_transaction_id "
+                + "WHERE i.claim_id = ?", String.class, claimId);
+        for (String month : months) {
+            YearMonth from = YearMonth.parse(month, MONTH);
+            for (int i = 0; i <= 3; i++) {
+                owner.update("INSERT INTO department_budget (department_code, budget_month, budget_amount, "
+                        + "balance_amount, created_by, updated_by) SELECT ?, ?, ?, ?, ?, ? FROM DUAL WHERE NOT EXISTS "
+                        + "(SELECT 1 FROM department_budget WHERE department_code = ? AND budget_month = ?)",
+                        departmentCode, from.plusMonths(i).format(MONTH), DEFAULT_BUDGET, DEFAULT_BUDGET, createdBy,
+                        createdBy, departmentCode, from.plusMonths(i).format(MONTH));
+            }
+        }
     }
 
     public long anotherMember(String departmentCode) {
@@ -133,6 +173,8 @@ public class ApprovalFixture {
         String claims = "SELECT claim_id FROM expense_claim WHERE created_by = ?";
         owner.update("DELETE FROM allocation_result WHERE journal_entry_id IN "
                 + "(SELECT journal_entry_id FROM journal_entry WHERE source_claim_id IN (" + claims + "))", createdBy);
+        // 예산 사용 이력이 전표와 결의를 FK로 참조하므로 전표보다 먼저
+        owner.update("DELETE FROM budget_usage WHERE claim_id IN (" + claims + ")", createdBy);
         owner.update("DELETE FROM journal_line WHERE journal_entry_id IN "
                 + "(SELECT journal_entry_id FROM journal_entry WHERE source_claim_id IN (" + claims + "))", createdBy);
         // 반대 분개가 원 전표를 FK로 참조하므로 먼저
@@ -148,6 +190,10 @@ public class ApprovalFixture {
         // 부서장 FK가 사용자를 참조하므로 먼저 끊음
         owner.update("UPDATE department SET manager_member_id = NULL WHERE created_by = ?", createdBy);
         owner.update("DELETE FROM member WHERE created_by = ?", createdBy);
+        String departments = "SELECT department_code FROM department WHERE created_by = ?";
+        owner.update("DELETE FROM budget_transfer WHERE from_department_code IN (" + departments + ") "
+                + "OR to_department_code IN (" + departments + ")", createdBy, createdBy);
+        owner.update("DELETE FROM department_budget WHERE department_code IN (" + departments + ")", createdBy);
         owner.update("DELETE FROM department WHERE created_by = ?", createdBy);
     }
 
