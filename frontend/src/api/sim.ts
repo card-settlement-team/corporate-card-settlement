@@ -3,9 +3,10 @@ import { simApi } from './client'
 // 외부 시스템 제어판용 모의 서버 API(인터페이스 정의서 IF-SIM-001~004).
 // nginx가 /sim/card/**, /sim/bank/**, /sim/erp/**를 각 모의 서버로 바로 넘긴다(팀 합의 11/27).
 //
-// nginx 규칙(한승희 PR #11 infra/nginx/default.conf.template): /sim/card/X → mock-card:8081/sim/X
-//   예) /sim/card/mode → 모의 카드사 /sim/mode, /sim/card/cards → /sim/cards
-//   /sim/erp/**는 모의 ERP가 없어 503 ERP_NOT_ENABLED.
+// nginx 규칙(infra/nginx/default.conf.template): /sim/card/X → mock-card:8081/sim/X,
+//   /sim/bank/X → mock-bank:8082/sim/X, /sim/erp/X → mock-erp:8083/sim/X (#32부터 모의 ERP 있음).
+//   예) /sim/card/mode → 모의 카드사 /sim/mode, /sim/erp/journals → 모의 ERP /sim/journals
+//   배포 서버는 /sim/** 전체에 Basic Auth가 걸려 있다(브라우저가 처음 한 번 묻는다).
 //   vite.config.ts의 개발 프록시도 같은 규칙으로 맞춰 두었다.
 
 export type SimServer = 'card' | 'bank' | 'erp'

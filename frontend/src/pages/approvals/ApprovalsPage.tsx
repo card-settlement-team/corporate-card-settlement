@@ -108,7 +108,9 @@ export function ApprovalsPage() {
               <Typography.Text type="secondary" style={{ fontSize: 13 }}>
                 {err.code === 'LOCK_TIMEOUT'
                   ? '결의는 결재 대기로 그대로 있어요. 잠시 후 다시 승인해 주세요.'
-                  : '결의는 결재 대기로 그대로 있어요. 재무팀이 부서 예산 화면에서 예산을 옮기거나 배정하면 다시 승인할 수 있어요.'}
+                  : err.code === 'BUDGET_NOT_ALLOCATED'
+                    ? '결의는 결재 대기로 그대로 있어요. 이 결의가 들어갈 달의 부서 예산이 아직 없어요. 재무팀이 그 달 예산을 배정하면 다시 승인할 수 있어요.'
+                    : '결의는 결재 대기로 그대로 있어요. 재무팀이 부서 예산 화면에서 다른 부서 잔액을 옮겨 오면 다시 승인할 수 있어요.'}
               </Typography.Text>
             </div>
           ),

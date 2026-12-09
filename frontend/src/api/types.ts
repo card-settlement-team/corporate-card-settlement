@@ -497,7 +497,7 @@ export interface BudgetItem {
   departmentName: string
   /** 처음 배정액(바뀌지 않음) */
   budgetAmount: number
-  /** 승인 차감 − 반대 분개 복원(DEC-46, 백엔드 V10). V10 전 서버는 보내지 않는다 */
+  /** 승인 차감 − 반대 분개 복원(DEC-46). 예산 조회 응답에 아직 없음(V10 merge 뒤 박서준이 추가 예정) */
   usedAmount?: number
   balanceAmount: number
 }

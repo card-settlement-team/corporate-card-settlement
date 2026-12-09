@@ -107,7 +107,7 @@ export function JournalEntriesPage() {
             ]}
           />
           <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-            {formatMonth(month)} 귀속 {list.data ? `${list.data.totalCount.toLocaleString('ko-KR')}건` : ''} · 귀속월은 카드 거래일의 달이에요
+            {formatMonth(month)} 귀속 {list.data ? `${list.data.totalCount.toLocaleString('ko-KR')}건` : ''} · 귀속월은 카드 거래일의 달이에요(그 달이 확정됐으면 다음 열린 달)
           </Typography.Text>
         </Flex>
         {list.isError ? (
@@ -215,9 +215,9 @@ function EntryDrawer({ id, onClose, onOpen }: { id: number | null; onClose: () =
               title={`이 전표에는 카드 취소로 만든 반대 분개가 ${e.reversalEntryIds.length}건 있어요.`}
               action={
                 <Flex gap={6}>
-                  {e.reversalEntryIds.map((rid) => (
+                  {e.reversalEntryIds.map((rid, i) => (
                     <Button key={rid} size="small" onClick={() => onOpen(rid)}>
-                      {rid}
+                      {e.reversalEntryIds.length === 1 ? '반대 분개 보기' : `반대 분개 ${i + 1}`}
                     </Button>
                   ))}
                 </Flex>
