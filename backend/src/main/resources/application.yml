@@ -32,6 +32,18 @@ external:
   bank-base-url: ${MOCK_BANK_URL:http://localhost:8082}
   erp-base-url: ${MOCK_ERP_URL:http://localhost:8083}
 
+management:
+  endpoints:
+    web:
+      exposure:
+        # env, beans 등은 접속 정보와 내부 구조가 보여 health만 엶
+        include: health
+  endpoint:
+    health:
+      # 로그인 없이 열리는 주소라 UP, DOWN만 응답. 상세에는 DB 종류와 오류 메시지가 실림
+      show-details: never
+      show-components: never
+
 logging:
   pattern:
     level: "%5p [%X{traceId:-}]"
