@@ -3,9 +3,9 @@
 # 법인카드 정산 시스템 전체 서비스 헬스체크 및 장애 진단 스크립트
 #
 # 기능:
-#   1. 7개 컨테이너 상태 및 Docker Healthcheck 점검
-#   2. Nginx TLS(/healthz), Backend(/api/transfers), Frontend(/healthz, /login),
-#      Mock Card(/actuator/health), Mock Bank(/actuator/health) 응답 검증
+#   1. 8개 컨테이너 상태 및 Docker Healthcheck 점검
+#   2. Nginx TLS(/healthz), Backend(/actuator/health), Frontend(/healthz, /login),
+#      Mock Card(/actuator/health), Mock Bank(/actuator/health), Mock ERP(/actuator/health) 응답 검증
 #   3. 호스트 디스크 사용률, .env 파일 권한(600) 및 기본 비밀번호 잔존 점검
 #   4. 장애 감지 시 실패 서비스의 최근 로그(--log-tail) 자동 출력
 #   5. exit code 0(정상) / 1(장애) 반환 -> CD 워크플로·cron 모니터링 연동 가능
@@ -135,11 +135,11 @@ check_endpoints() {
   fi
 
   if ! docker compose "${COMPOSE_ARGS[@]}" exec -T nginx sh -c \
-    'wget -qS -T 3 --spider "http://backend:8080/api/transfers" 2>&1 | grep -qE "HTTP/1\.[01] (200|400|401)"' >/dev/null 2>&1; then
-    fail "backend: /api/transfers 정상 제어 응답(200/400/401) 실패"
+    'wget -qO- -T 3 "http://backend:8080/actuator/health" 2>/dev/null | grep -q "\"UP\""' >/dev/null 2>&1; then
+    fail "backend: /actuator/health UP 응답 실패"
     mark_failed "backend"
   else
-    ok "backend: /api/transfers 응답 정상 (404/5xx 없음)"
+    ok "backend: /actuator/health UP"
   fi
 
   if ! docker compose "${COMPOSE_ARGS[@]}" exec -T nginx sh -c \
