@@ -118,6 +118,7 @@ jobs:
         env:
           AWS_REGION: ${{ vars.AWS_DEPLOY_REGION || 'ap-southeast-2' }}
           LIGHTSAIL_INSTANCE: ${{ vars.LIGHTSAIL_INSTANCE_NAME }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           SSH_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
         run: |
           set -euo pipefail
@@ -161,6 +162,19 @@ jobs:
           aws lightsail put-instance-public-ports --region "${AWS_REGION}" --cli-input-json "${UPDATED_PAYLOAD}" >/dev/null
           echo "RUNNER_SSH_OPENED=true" >> "${GITHUB_ENV}"
           echo "Opened temporary TCP ${SSH_PORT} for runner IP ${RUNNER_IP}/32"
+
+          # Lightsail 방화벽 규칙 전파 대기 (최대 30초)
+          ready="false"
+          for _ in $(seq 1 15); do
+            if nc -z -w 3 "${DEPLOY_HOST}" "${SSH_PORT}" 2>/dev/null; then
+              ready="true"
+              break
+            fi
+            sleep 2
+          done
+          if [[ "${ready}" != "true" ]]; then
+            echo "::warning::Lightsail TCP ${SSH_PORT} 전파 확인이 30초 내에 완료되지 않았습니다. SSH 연결을 계속 시도합니다."
+          fi
 
       - name: Configure SSH client
         env:
