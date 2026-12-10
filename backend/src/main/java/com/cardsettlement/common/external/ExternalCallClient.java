@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.EnumMap;
 import java.util.Map;
 
+import org.springframework.http.MediaType;
 import org.springframework.http.client.ClientHttpRequestInterceptor;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
@@ -70,6 +71,8 @@ public class ExternalCallClient {
             return clients.get(target).post()
                     .uri(uri)
                     .header("Idempotency-Key", idempotencyKey)
+                    // String 본문(ERP 아웃박스 payload)도 text/plain이 아닌 JSON으로 그대로 보냄
+                    .contentType(MediaType.APPLICATION_JSON)
                     .body(body)
                     .retrieve()
                     .body(responseType);

@@ -271,6 +271,8 @@ class JournalReversalServiceTest extends OracleTestSupport {
             assertThat(netByAccount(claim.claimId())).containsExactly("135 -1000", "253 11000", "811 -10000");
         } finally {
             // 지우지 않으면 UNIQUE를 다시 만들 수 없고, 취소가 남으면 다른 테스트 주기에서 다시 잡힘
+            OWNER_JDBC.update("DELETE FROM outbox_message WHERE journal_entry_id IN "
+                    + "(SELECT journal_entry_id FROM journal_entry WHERE reversal_card_transaction_id = ?)", cancelId);
             OWNER_JDBC.update("DELETE FROM journal_line WHERE journal_entry_id IN "
                     + "(SELECT journal_entry_id FROM journal_entry WHERE reversal_card_transaction_id = ?)", cancelId);
             OWNER_JDBC.update("DELETE FROM journal_entry WHERE reversal_card_transaction_id = ?", cancelId);

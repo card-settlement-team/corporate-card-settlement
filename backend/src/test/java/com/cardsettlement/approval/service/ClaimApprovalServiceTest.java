@@ -181,6 +181,8 @@ class ClaimApprovalServiceTest extends OracleTestSupport {
             assertThat(errors).isEmpty();
             assertThat(entryCount(claim.claimId())).isEqualTo(2);
         } finally {
+            OWNER_JDBC.update("DELETE FROM outbox_message WHERE journal_entry_id IN "
+                    + "(SELECT journal_entry_id FROM journal_entry WHERE source_claim_id = ?)", claim.claimId());
             OWNER_JDBC.update("DELETE FROM journal_line WHERE journal_entry_id IN "
                     + "(SELECT journal_entry_id FROM journal_entry WHERE source_claim_id = ?)", claim.claimId());
             OWNER_JDBC.update("DELETE FROM journal_entry WHERE source_claim_id = ?", claim.claimId());
