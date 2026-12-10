@@ -40,6 +40,8 @@ public abstract class OracleTestSupport {
 
     protected static final OracleContainer ORACLE = new OracleContainer("gvenzl/oracle-free:23-slim-faststart")
             .withSharedMemorySize(1024L * 1024L * 1024L)
+            // 업무 시각(Clock)과 같은 KST. 없으면 SYSTIMESTAMP가 UTC라 updated_at이 9시간 어긋남
+            .withEnv("TZ", "Asia/Seoul")
             .withStartupTimeout(Duration.ofSeconds(360))
             .waitingFor(Wait.forLogMessage(".*DATABASE IS READY TO USE!.*\\s", 1)
                     .withStartupTimeout(Duration.ofSeconds(360)));
