@@ -29,6 +29,7 @@ SKIP_GIT="${SKIP_GIT:-false}"
 ROLLBACK_ONLY="${ROLLBACK_ONLY:-false}"
 ALLOW_PLACEHOLDER_ENV="${ALLOW_PLACEHOLDER_ENV:-false}"
 DEPLOY_STATE_DIR="${DEPLOY_STATE_DIR:-/var/tmp/card-settlement-deploy}"
+DEPLOY_BACKUP_DIR="${DEPLOY_BACKUP_DIR:-/var/backups/card-settlement}"
 IMAGE_PREFIX="${IMAGE_PREFIX:-card-settlement}"
 
 # 롤백 대상 애플리케이션 이미지 목록 (DB 이미지는 공식 고정 태그 사용)
@@ -261,6 +262,40 @@ build_images() {
   log "애플리케이션 Docker 이미지 빌드 완료"
 }
 
+pre_deploy_backup() {
+  local oracle_cid
+  oracle_cid="$(docker compose "${COMPOSE_ARGS[@]}" ps -a -q oracle-db 2>/dev/null || true)"
+  if [[ -z "${oracle_cid}" ]]; then
+    log "첫 배포 감지(oracle-db 컨테이너 없음): 배포 전 DB 백업을 생략합니다."
+    return 0
+  fi
+
+  if [[ "${DRY_RUN}" == "true" ]]; then
+    log "[DRY-RUN] 배포 전 DB 백업 예정: ${SCRIPT_DIR}/backup-db.sh --backup-dir ${DEPLOY_BACKUP_DIR} (결과 경로를 ${DEPLOY_STATE_DIR}/last_backup에 기록)"
+    return 0
+  fi
+
+  log "배포 전 DB 백업 시작 (저장 위치: ${DEPLOY_BACKUP_DIR})"
+  if ! "${SCRIPT_DIR}/backup-db.sh" --backup-dir "${DEPLOY_BACKUP_DIR}"; then
+    error "배포 전 DB 백업에 실패하여 배포를 중단합니다 (서비스는 아직 변경되지 않았습니다)."
+    return 1
+  fi
+
+  local latest_pg latest_ora latest_manifest
+  latest_pg="$(find "${DEPLOY_BACKUP_DIR}" -maxdepth 1 -type f -name 'postgres_*.sql.gz' | sort | tail -n 1 || true)"
+  latest_ora="$(find "${DEPLOY_BACKUP_DIR}" -maxdepth 1 -type f -name 'oracle_data_*.tar.gz' | sort | tail -n 1 || true)"
+  latest_manifest="$(find "${DEPLOY_BACKUP_DIR}" -maxdepth 1 -type f -name 'manifest_*.txt' | sort | tail -n 1 || true)"
+
+  {
+    printf 'BACKUP_DIR=%s\n' "${DEPLOY_BACKUP_DIR}"
+    [[ -n "${latest_pg}" ]] && printf 'POSTGRES_BACKUP=%s\n' "${latest_pg}"
+    [[ -n "${latest_ora}" ]] && printf 'ORACLE_BACKUP=%s\n' "${latest_ora}"
+    [[ -n "${latest_manifest}" ]] && printf 'MANIFEST=%s\n' "${latest_manifest}"
+  } > "${DEPLOY_STATE_DIR}/last_backup"
+  chmod 600 "${DEPLOY_STATE_DIR}/last_backup"
+  log "배포 전 백업 경로 기록 완료: ${DEPLOY_STATE_DIR}/last_backup"
+}
+
 update_services() {
   if [[ "${DRY_RUN}" == "true" ]]; then
     log "[DRY-RUN] DB 서비스 기동 확인: docker compose ... up -d --no-recreate ${DB_SERVICES[*]}"
@@ -422,6 +457,18 @@ rollback() {
   else
     error "롤백 후에도 헬스체크가 실패했습니다. 즉시 수동 점검이 필요합니다."
   fi
+
+  warn "============================================================================"
+  warn "앱은 되돌렸지만 DB는 되돌리지 않았습니다."
+  warn "마이그레이션이 실패했으면 ${DEPLOY_STATE_DIR}/last_backup 경로의 백업으로 restore-db.sh --confirm 복구가 필요합니다."
+  if [[ -f "${DEPLOY_STATE_DIR}/last_backup" ]]; then
+    while IFS= read -r line; do
+      warn "  ${line}"
+    done < "${DEPLOY_STATE_DIR}/last_backup"
+  else
+    warn "  (기록된 last_backup 파일 없음)"
+  fi
+  warn "============================================================================"
 }
 
 record_success() {
@@ -451,14 +498,26 @@ main() {
 
   snapshot_current_state
 
+  # 서비스 업데이트 전 단계(Git 체크아웃·설정 검증·빌드·배포 전 백업) 실패 시에는
+  # 아직 운영 컨테이너를 변경하지 않았으므로 롤백 없이 즉시 중단한다.
   if ! (
     checkout_target_ref &&
     validate_compose_config &&
     build_images &&
+    pre_deploy_backup
+  ); then
+    error "배포 사전 단계(체크아웃·빌드·DB 백업) 중 오류가 발생하여 배포를 중단합니다."
+    if [[ -n "${PREVIOUS_COMMIT}" && "${SKIP_GIT}" != "true" && "${DRY_RUN}" != "true" ]]; then
+      git -C "${REPO_ROOT}" checkout --detach "${PREVIOUS_COMMIT}" >/dev/null 2>&1 || true
+    fi
+    exit 1
+  fi
+
+  if ! (
     update_services &&
     verify_healthchecks
   ); then
-    error "배포 단계 중 오류가 발생했습니다."
+    error "서비스 업데이트 또는 헬스체크 단계에서 오류가 발생했습니다."
     if [[ "${SNAPSHOT_CREATED}" == "true" && "${DRY_RUN}" != "true" ]]; then
       rollback || true
     fi
