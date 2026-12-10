@@ -33,6 +33,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: deploy-${{ inputs.environment }}
@@ -105,6 +106,62 @@ jobs:
             exit 1
           fi
 
+      - name: Configure AWS credentials (OIDC for temporary runner SSH)
+        if: ${{ secrets.AWS_DEPLOY_ROLE_ARN != '' && vars.LIGHTSAIL_INSTANCE_NAME != '' }}
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_DEPLOY_REGION || 'ap-southeast-2' }}
+
+      - name: Open temporary Lightsail SSH port for current runner IP only
+        if: ${{ secrets.AWS_DEPLOY_ROLE_ARN != '' && vars.LIGHTSAIL_INSTANCE_NAME != '' }}
+        env:
+          AWS_REGION: ${{ vars.AWS_DEPLOY_REGION || 'ap-southeast-2' }}
+          LIGHTSAIL_INSTANCE: ${{ vars.LIGHTSAIL_INSTANCE_NAME }}
+          SSH_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+        run: |
+          set -euo pipefail
+          RUNNER_IP="$(curl -fsSL https://checkip.amazonaws.com | tr -d '[:space:]')"
+          if ! [[ "${RUNNER_IP}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::러너 공인 IPv4를 확인하지 못했습니다: ${RUNNER_IP}"
+            exit 1
+          fi
+          printf 'RUNNER_IP=%s\n' "${RUNNER_IP}" >> "${GITHUB_ENV}"
+
+          CURRENT_JSON="$(aws lightsail get-instance-port-states --region "${AWS_REGION}" --instance-name "${LIGHTSAIL_INSTANCE}")"
+          UPDATED_PAYLOAD="$(CURRENT_JSON="${CURRENT_JSON}" python3 - "${LIGHTSAIL_INSTANCE}" "${SSH_PORT}" "${RUNNER_IP}/32" <<'PY'
+          import json, os, sys
+          instance, ssh_port, runner_cidr = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+          data = json.loads(os.environ["CURRENT_JSON"])
+          port_infos = []
+          ssh_found = False
+          for p in data.get("portStates", []):
+              if p.get("state") != "open":
+                  continue
+              cidrs = list(p.get("cidrs") or [])
+              ipv6 = list(p.get("ipv6Cidrs") or [])
+              aliases = list(p.get("cidrListAliases") or [])
+              if p.get("protocol") == "tcp" and p.get("fromPort") == ssh_port and p.get("toPort") == ssh_port:
+                  ssh_found = True
+                  if runner_cidr not in cidrs:
+                      cidrs.append(runner_cidr)
+              info = {"fromPort": p["fromPort"], "toPort": p["toPort"], "protocol": p["protocol"]}
+              if cidrs:
+                  info["cidrs"] = cidrs
+              if ipv6:
+                  info["ipv6Cidrs"] = ipv6
+              if aliases:
+                  info["cidrListAliases"] = aliases
+              port_infos.append(info)
+          if not ssh_found:
+              port_infos.append({"fromPort": ssh_port, "toPort": ssh_port, "protocol": "tcp", "cidrs": [runner_cidr]})
+          print(json.dumps({"instanceName": instance, "portInfos": port_infos}))
+          PY
+          )"
+          aws lightsail put-instance-public-ports --region "${AWS_REGION}" --cli-input-json "${UPDATED_PAYLOAD}" >/dev/null
+          echo "RUNNER_SSH_OPENED=true" >> "${GITHUB_ENV}"
+          echo "Opened temporary TCP ${SSH_PORT} for runner IP ${RUNNER_IP}/32"
+
       - name: Configure SSH client
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
@@ -153,6 +210,44 @@ jobs:
           fi
           exec ./infra/scripts/deploy.sh "${args[@]}"
           REMOTE_EOF
+
+      - name: Close temporary Lightsail SSH port for runner IP
+        if: ${{ always() && env.RUNNER_SSH_OPENED == 'true' }}
+        env:
+          AWS_REGION: ${{ vars.AWS_DEPLOY_REGION || 'ap-southeast-2' }}
+          LIGHTSAIL_INSTANCE: ${{ vars.LIGHTSAIL_INSTANCE_NAME }}
+          SSH_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+        run: |
+          set -euo pipefail
+          CURRENT_JSON="$(aws lightsail get-instance-port-states --region "${AWS_REGION}" --instance-name "${LIGHTSAIL_INSTANCE}")"
+          RESTORED_PAYLOAD="$(CURRENT_JSON="${CURRENT_JSON}" python3 - "${LIGHTSAIL_INSTANCE}" "${SSH_PORT}" "${RUNNER_IP}/32" <<'PY'
+          import json, os, sys
+          instance, ssh_port, runner_cidr = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+          data = json.loads(os.environ["CURRENT_JSON"])
+          port_infos = []
+          for p in data.get("portStates", []):
+              if p.get("state") != "open":
+                  continue
+              cidrs = list(p.get("cidrs") or [])
+              ipv6 = list(p.get("ipv6Cidrs") or [])
+              aliases = list(p.get("cidrListAliases") or [])
+              if p.get("protocol") == "tcp" and p.get("fromPort") == ssh_port and p.get("toPort") == ssh_port:
+                  cidrs = [c for c in cidrs if c != runner_cidr]
+                  if not cidrs and not ipv6 and not aliases:
+                      continue
+              info = {"fromPort": p["fromPort"], "toPort": p["toPort"], "protocol": p["protocol"]}
+              if cidrs:
+                  info["cidrs"] = cidrs
+              if ipv6:
+                  info["ipv6Cidrs"] = ipv6
+              if aliases:
+                  info["cidrListAliases"] = aliases
+              port_infos.append(info)
+          print(json.dumps({"instanceName": instance, "portInfos": port_infos}))
+          PY
+          )"
+          aws lightsail put-instance-public-ports --region "${AWS_REGION}" --cli-input-json "${RESTORED_PAYLOAD}" >/dev/null
+          echo "Closed temporary TCP ${SSH_PORT} for runner IP ${RUNNER_IP}/32"
 
       - name: Cleanup SSH credentials
         if: always()
