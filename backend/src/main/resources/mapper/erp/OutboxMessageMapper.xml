@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cardsettlement.erp.mapper.OutboxMessageMapper">
+
+    <resultMap id="dueOutboxMessage" type="com.cardsettlement.erp.domain.DueOutboxMessage">
+        <constructor>
+            <arg column="outbox_message_id" javaType="_long"/>
+            <arg column="entry_no" javaType="string"/>
+            <arg column="payload" javaType="string"/>
+            <arg column="retry_count" javaType="_int"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="outboxMessage" type="com.cardsettlement.erp.domain.OutboxMessage">
+        <constructor>
+            <arg column="outbox_message_id" javaType="_long"/>
+            <arg column="journal_entry_id" javaType="_long"/>
+            <arg column="entry_no" javaType="string"/>
+            <arg column="send_status" javaType="string"/>
+            <arg column="retry_count" javaType="_int"/>
+            <arg column="next_retry_at" javaType="java.time.LocalDateTime"/>
+            <arg column="sent_at" javaType="java.time.LocalDateTime"/>
+            <arg column="last_error_message" javaType="string"/>
+        </constructor>
+    </resultMap>
+
+    <!-- 전표당 1행(uk_outbox_message). 전표 INSERT와 같은 트랜잭션 -->
+    <insert id="insertMessage">
+        /* OutboxMessageMapper.insertMessage */
+        INSERT INTO outbox_message (
+               outbox_message_id, journal_entry_id, entry_no, payload, send_status, retry_count,
+               created_by, updated_by)
+        VALUES (
+               seq_outbox_message.NEXTVAL, #{journalEntryId}, #{entryNo}, #{payload,jdbcType=CLOB}, 'PENDING', 0,
+               #{createdBy}, #{createdBy})
+    </insert>
+
+    <!-- 반대 분개는 원 전표가 SENT일 때만. ERP가 모르는 전표의 취소를 받지 않게 하고, 건너뛴 행은 재시도 횟수, 시각을 건드리지 않음.
+         PENDING의 next_retry_at은 다른 서버가 선점한 기한. 비어 있거나 지났으면 대상 -->
+    <select id="selectDueIds" resultType="long">
+        /* OutboxMessageMapper.selectDueIds */
+        SELECT om.outbox_message_id
+          FROM outbox_message om
+          JOIN journal_entry je ON je.journal_entry_id = om.journal_entry_id
+         WHERE om.send_status IN ('PENDING', 'RETRY_WAIT')
+           AND (om.next_retry_at IS NULL OR om.next_retry_at &lt;= #{now})
+           AND (je.original_entry_id IS NULL
+                OR EXISTS (SELECT 1
+                             FROM outbox_message oo
+                            WHERE oo.journal_entry_id = je.original_entry_id
+                              AND oo.send_status = 'SENT'))
+         ORDER BY om.journal_entry_id
+         FETCH FIRST #{limit} ROWS ONLY
+    </select>
+
+    <!-- FETCH FIRST와 FOR UPDATE는 한 문장에 못 씀(ORA-02014). ID를 먼저 고르고 그 행만 잠금.
+         다른 서버가 잠근 행은 기다리지 않고 건너뜀 -->
+    <select id="lockByIds" resultMap="dueOutboxMessage">
+        /* OutboxMessageMapper.lockByIds */
+        SELECT outbox_message_id, entry_no, payload, retry_count
+          FROM outbox_message
+         WHERE outbox_message_id IN
+        <foreach collection="outboxMessageIds" item="id" open="(" separator="," close=")">
+               #{id}
+        </foreach>
+         ORDER BY journal_entry_id
+           FOR UPDATE SKIP LOCKED
+    </select>
+
+    <!-- 잠근 뒤 다시 확인. 다른 서버가 ID 조회와 잠금 사이에 선점, 전송을 끝냈으면 0건 -->
+    <update id="lease">
+        /* OutboxMessageMapper.lease */
+        UPDATE outbox_message
+           SET next_retry_at = #{leaseUntil},
+               updated_at = SYSTIMESTAMP,
+               updated_by = #{updatedBy}
+         WHERE outbox_message_id = #{outboxMessageId}
+           AND send_status IN ('PENDING', 'RETRY_WAIT')
+           AND (next_retry_at IS NULL OR next_retry_at &lt;= #{now})
+    </update>
+
+    <!-- 이 주기가 잡은 선점만 풂. PENDING은 원래대로 비우고, RETRY_WAIT는 이미 시각이 지난 건이라 지금으로 -->
+    <update id="release">
+        /* OutboxMessageMapper.release */
+        UPDATE outbox_message
+           SET next_retry_at = CASE WHEN send_status = 'PENDING' THEN NULL ELSE #{now} END,
+               updated_at = SYSTIMESTAMP,
+               updated_by = #{updatedBy}
+         WHERE outbox_message_id = #{outboxMessageId}
+           AND send_status IN ('PENDING', 'RETRY_WAIT')
+           AND next_retry_at = #{leaseUntil}
+    </update>
+
+    <!-- 이미 SENT면 0건. 같은 전표를 겹쳐 보낸 다른 처리의 결과를 덮지 않음 -->
+    <update id="markSent">
+        /* OutboxMessageMapper.markSent */
+        UPDATE outbox_message
+           SET send_status = 'SENT',
+               sent_at = #{sentAt},
+               next_retry_at = NULL,
+               updated_at = SYSTIMESTAMP,
+               updated_by = #{updatedBy}
+         WHERE outbox_message_id = #{outboxMessageId}
+           AND send_status IN ('PENDING', 'RETRY_WAIT')
+    </update>
+
+    <!-- SENT를 재시도 대기로 되돌리지 않음. 되돌리면 ERP에 이미 있는 전표를 계속 다시 보냄 -->
+    <update id="markRetryWait">
+        /* OutboxMessageMapper.markRetryWait */
+        UPDATE outbox_message
+           SET send_status = 'RETRY_WAIT',
+               retry_count = #{retryCount},
+               next_retry_at = #{nextRetryAt},
+               last_error_message = #{lastErrorMessage},
+               updated_at = SYSTIMESTAMP,
+               updated_by = #{updatedBy}
+         WHERE outbox_message_id = #{outboxMessageId}
+           AND send_status IN ('PENDING', 'RETRY_WAIT')
+    </update>
+
+    <select id="countMessages" resultType="long">
+        /* OutboxMessageMapper.countMessages */
+        SELECT COUNT(*)
+          FROM outbox_message
+        <if test="sendStatus != null">
+         WHERE send_status = #{sendStatus}
+        </if>
+    </select>
+
+    <select id="selectMessages" resultMap="outboxMessage">
+        /* OutboxMessageMapper.selectMessages */
+        SELECT outbox_message_id, journal_entry_id, entry_no, send_status, retry_count,
+               next_retry_at, sent_at, last_error_message
+          FROM outbox_message
+        <if test="sendStatus != null">
+         WHERE send_status = #{sendStatus}
+        </if>
+         ORDER BY journal_entry_id DESC
+        OFFSET #{offset} ROWS FETCH NEXT #{size} ROWS ONLY
+    </select>
+</mapper>

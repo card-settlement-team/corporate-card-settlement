@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.cardsettlement.approval.domain.ClaimItem;
 import com.cardsettlement.common.error.BusinessException;
 import com.cardsettlement.common.error.ErrorCode;
+import com.cardsettlement.erp.service.ErpOutboxService;
 import com.cardsettlement.ledger.domain.JournalEntry;
 import com.cardsettlement.ledger.domain.JournalLine;
 import com.cardsettlement.ledger.domain.PendingCancel;
@@ -35,10 +36,12 @@ public class JournalEntryService {
     private static final String CLOSING = "CLOSING";
 
     private final JournalEntryMapper journalEntryMapper;
+    private final ErpOutboxService erpOutboxService;
     private final Clock clock;
 
-    public JournalEntryService(JournalEntryMapper journalEntryMapper, Clock clock) {
+    public JournalEntryService(JournalEntryMapper journalEntryMapper, ErpOutboxService erpOutboxService, Clock clock) {
         this.journalEntryMapper = journalEntryMapper;
+        this.erpOutboxService = erpOutboxService;
         this.clock = clock;
     }
 
@@ -61,6 +64,8 @@ public class JournalEntryService {
                 accountingMonth, claimId, "지출결의 " + claimId, loginId);
         journalEntryMapper.insertEntry(entry);
         lines.forEach(journalEntryMapper::insertLine);
+        // ERP 전송 대상도 전표와 같은 트랜잭션. 승인이 롤백되면 보낼 행도 없음
+        erpOutboxService.enqueue(entry, lines, null);
         return entry;
     }
 
@@ -89,6 +94,7 @@ public class JournalEntryService {
         // 같은 취소의 반대 분개가 이미 있으면 uk_journal_entry_2 위반 → 호출한 쪽이 건너뜀
         journalEntryMapper.insertEntry(entry);
         lines.forEach(journalEntryMapper::insertLine);
+        erpOutboxService.enqueue(entry, lines, cancel.originalEntryNo());
         return entry;
     }
 
