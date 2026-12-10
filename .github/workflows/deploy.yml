@@ -109,6 +109,8 @@ jobs:
       - name: Configure AWS credentials (OIDC for temporary runner SSH)
         if: ${{ vars.LIGHTSAIL_INSTANCE_NAME != '' }}
         uses: aws-actions/configure-aws-credentials@v4
+        env:
+          AWS_STS_REGIONAL_ENDPOINTS: regional
         with:
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_DEPLOY_REGION || 'ap-southeast-2' }}
