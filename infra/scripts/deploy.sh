@@ -19,7 +19,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+REPO_ROOT="${DEPLOY_REPO_ROOT:-$(cd "${SCRIPT_DIR}/../.." && pwd)}"
 
 TARGET_REF="${TARGET_REF:-develop}"
 HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-180}"
@@ -271,12 +271,12 @@ pre_deploy_backup() {
   fi
 
   if [[ "${DRY_RUN}" == "true" ]]; then
-    log "[DRY-RUN] 배포 전 DB 백업 예정: ${SCRIPT_DIR}/backup-db.sh --backup-dir ${DEPLOY_BACKUP_DIR} (결과 경로를 ${DEPLOY_STATE_DIR}/last_backup에 기록)"
+    log "[DRY-RUN] 배포 전 DB 백업 예정: ${REPO_ROOT}/infra/scripts/backup-db.sh --backup-dir ${DEPLOY_BACKUP_DIR} (결과 경로를 ${DEPLOY_STATE_DIR}/last_backup에 기록)"
     return 0
   fi
 
   log "배포 전 DB 백업 시작 (저장 위치: ${DEPLOY_BACKUP_DIR})"
-  if ! "${SCRIPT_DIR}/backup-db.sh" --backup-dir "${DEPLOY_BACKUP_DIR}"; then
+  if ! "${REPO_ROOT}/infra/scripts/backup-db.sh" --backup-dir "${DEPLOY_BACKUP_DIR}"; then
     error "배포 전 DB 백업에 실패하여 배포를 중단합니다 (서비스는 아직 변경되지 않았습니다)."
     return 1
   fi
