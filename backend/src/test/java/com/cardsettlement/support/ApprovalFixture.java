@@ -175,6 +175,9 @@ public class ApprovalFixture {
                 + "(SELECT journal_entry_id FROM journal_entry WHERE source_claim_id IN (" + claims + "))", createdBy);
         // 예산 사용 이력이 전표와 결의를 FK로 참조하므로 전표보다 먼저
         owner.update("DELETE FROM budget_usage WHERE claim_id IN (" + claims + ")", createdBy);
+        // ERP 아웃박스도 전표를 FK로 참조
+        owner.update("DELETE FROM outbox_message WHERE journal_entry_id IN "
+                + "(SELECT journal_entry_id FROM journal_entry WHERE source_claim_id IN (" + claims + "))", createdBy);
         owner.update("DELETE FROM journal_line WHERE journal_entry_id IN "
                 + "(SELECT journal_entry_id FROM journal_entry WHERE source_claim_id IN (" + claims + "))", createdBy);
         // 반대 분개가 원 전표를 FK로 참조하므로 먼저

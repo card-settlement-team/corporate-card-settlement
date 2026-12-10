@@ -74,6 +74,8 @@ public abstract class OracleTestSupport {
         registry.add("jwt.secret", () -> "test-only-jwt-secret-key-at-least-32-bytes-long");
         // 매일 09시 이체 대사가 테스트 중에 돌면 대사 회차가 흔들림
         registry.add("recon.bank-transfer.schedule-enabled", () -> "false");
+        // ERP 전송은 테스트가 시각을 옮겨 직접 부름. 10초 주기가 끼어들면 재시도 횟수와 전송 순서가 흔들림
+        registry.add("erp.outbox.schedule-enabled", () -> "false");
     }
 
     protected static JdbcTemplate ownerJdbc() {
