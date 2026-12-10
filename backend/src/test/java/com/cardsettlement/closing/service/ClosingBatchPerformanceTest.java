@@ -100,7 +100,6 @@ class ClosingBatchPerformanceTest extends OracleTestSupport {
         }
     }
 
-    // 스키마는 컨텍스트가 뜰 때 Flyway가 만들므로 인스턴스 주입 뒤에 넣음
     @BeforeAll
     void insertEntries() {
         deleteCreatedData();
