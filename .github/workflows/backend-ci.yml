@@ -13,7 +13,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: backend
@@ -26,6 +26,14 @@ jobs:
           java-version: '17'
 
       - uses: gradle/actions/setup-gradle@v4
+
+      # 대외계 Testcontainers 증명 테스트용 모의 서버 이미지 빌드 (docker-compose.yml과 동일 태그)
+      - name: Build mock server Docker images
+        working-directory: .
+        run: |
+          docker build -t card-settlement/mock-card:local ./mock-card
+          docker build -t card-settlement/mock-bank:local ./mock-bank
+          docker build -t card-settlement/mock-erp:local ./mock-erp
 
       # Testcontainers가 러너의 Docker로 Oracle Free를 띄움
       - name: Build and test
