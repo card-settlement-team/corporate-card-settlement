@@ -267,11 +267,15 @@ backup_oracle() {
   fi
 
   local rc=0
+  local host_uid host_gid
+  host_uid="$(id -u)"
+  host_gid="$(id -g)"
   docker run --rm \
     -v "${vol_name}:/source:ro" \
     -v "${BACKUP_DIR}:/backup" \
     alpine:3.20 \
-    tar czf "/backup/$(basename "${out_file}")" -C /source . || rc=$?
+    sh -c 'tar czf "/backup/$1" -C /source . && chown "$2:$3" "/backup/$1" && chmod 600 "/backup/$1"' \
+    -- "$(basename "${out_file}")" "${host_uid}" "${host_gid}" || rc=$?
 
   if [[ "${oracle_was_running}" == "true" ]]; then
     log "Oracle 컨테이너 재기동 및 healthy 대기"
