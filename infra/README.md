@@ -113,7 +113,7 @@ docker compose logs -f mock-card mock-bank nginx
 
 1. **초기화 스크립트 실패**: `docker compose logs oracle-db postgres-db`로 원인(환경변수 누락, Oracle 비밀번호 내 `"` 포함 등) 확인 후 수정. 초기 빈 볼륨 상태에 한해 해당 서비스 볼륨만 재생성.
 2. **로컬 포트 충돌 (`address already in use`)**: `.env`의 `ORACLE_PORT`, `POSTGRES_PORT`, `NGINX_HTTP_PORT`, `NGINX_HTTPS_PORT`를 비어 있는 포트로 변경.
-3. **백엔드 Flyway 실패**: `oracle-db`가 `healthy`인지 및 `DB_OWNER_USER`/`DB_OWNER_PASSWORD` 일치 여부 확인 (`docker compose logs backend`).
+3. **DB 마이그레이션 실패**: `db-migrate`가 실패하면 `backend`가 뜨지 않음. `oracle-db`가 `healthy`인지 및 `DB_OWNER_USER`/`DB_OWNER_PASSWORD` 일치 여부 확인 (`docker compose logs db-migrate`).
 4. **Nginx 설정 오류**: `docker compose exec nginx nginx -t`로 문법 검증.
 
 ---

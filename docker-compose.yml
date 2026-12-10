@@ -125,6 +125,26 @@ services:
     networks:
       - card-settlement-net
 
+  # 스키마 계정으로 마이그레이션만 하고 종료. backend는 이게 성공해야 뜨고, 스키마 계정 비밀번호는 여기만 받음
+  db-migrate:
+    build:
+      context: ./backend
+    image: card-settlement/backend:local
+    restart: "no"
+    mem_limit: 512m
+    entrypoint: ["java", "-Dloader.main=com.cardsettlement.common.db.DbMigration", "-cp", "/app/app.jar", "org.springframework.boot.loader.launch.PropertiesLauncher"]
+    environment:
+      TZ: Asia/Seoul
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75"
+      DB_URL: jdbc:oracle:thin:@//oracle-db:1521/FREEPDB1
+      DB_OWNER_USER: ${DB_OWNER_USER:-CCS_OWNER}
+      DB_OWNER_PASSWORD: ${DB_OWNER_PASSWORD:?DB_OWNER_PASSWORD is required}
+    depends_on:
+      oracle-db:
+        condition: service_healthy
+    networks:
+      - card-settlement-net
+
   backend:
     build:
       context: ./backend
@@ -139,8 +159,6 @@ services:
       DB_URL: jdbc:oracle:thin:@//oracle-db:1521/FREEPDB1
       DB_APP_USER: ${DB_APP_USER:-CCS_APP}
       DB_APP_PASSWORD: ${DB_APP_PASSWORD:?DB_APP_PASSWORD is required}
-      DB_OWNER_USER: ${DB_OWNER_USER:-CCS_OWNER}
-      DB_OWNER_PASSWORD: ${DB_OWNER_PASSWORD:?DB_OWNER_PASSWORD is required}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
       MOCK_CARD_URL: http://mock-card:8081
       MOCK_BANK_URL: http://mock-bank:8082
@@ -148,8 +166,8 @@ services:
       TRANSFER_WITHDRAW_BANK_CODE: ${TRANSFER_WITHDRAW_BANK_CODE:-999}
       TRANSFER_WITHDRAW_ACCOUNT_NO: ${TRANSFER_WITHDRAW_ACCOUNT_NO:-100-000-000001}
     depends_on:
-      oracle-db:
-        condition: service_healthy
+      db-migrate:
+        condition: service_completed_successfully
       mock-card:
         condition: service_started
       mock-bank:
