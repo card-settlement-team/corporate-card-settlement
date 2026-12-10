@@ -70,16 +70,20 @@ GitHub 저장소 **Settings → Environments**에서 `staging`, `production` 환
 
 현재 통합 스택(6개 컨테이너 + 향후 프론트엔드 정적 빌드)의 런타임 및 서버 내 Gradle/Vite 빌드 피크 사용량을 기준으로 산정했습니다.
 
-### 컨테이너별 리소스 추정
-| 서비스 | 이미지 / 런타임 | 평상시 RAM | 피크 RAM (기동/빌드) | 디스크 (이미지 + 데이터) |
-| --- | --- | --- | --- | --- |
-| `oracle-db` | `gvenzl/oracle-free:23-slim-faststart` | 1.5 ~ 2.0 GB | 2.5 GB | 6 ~ 12 GB |
-| `postgres-db` | `postgres:16-alpine` | 128 ~ 256 MB | 512 MB | 1 ~ 3 GB |
-| `backend` | Spring Boot 3 / Java 17 | 512 MB ~ 1.0 GB | 1.5 ~ 2.0 GB (Gradle 빌드) | 1 ~ 2 GB |
-| `mock-card` | Spring Boot 3 / Java 17 | 256 ~ 512 MB | 1.0 GB (Gradle 빌드) | 1 GB |
-| `mock-bank` | Spring Boot 3 / Java 17 | 256 ~ 512 MB | 1.0 GB (Gradle 빌드) | 1 GB |
-| `nginx` (+ `frontend` 정적 파일) | `nginx:1.27-alpine` | 64 ~ 128 MB | 128 MB (Vite 빌드 시 ~1 GB) | 0.5 GB |
-| OS + Docker 데몬 + 빌드 캐시 + 로그 | Ubuntu LTS + Docker | 1.0 ~ 1.5 GB | 2.0 GB | 15 ~ 25 GB |
+### 컨테이너별 리소스 배치 및 실측 (8개 컨테이너 기준)
+> **참고**: 아래 `mem_limit` 값은 Staging 유휴 실측 및 로컬 기본 흐름 실측을 바탕으로 설정한 **초기 기준값(잠정치)**이며, 12월 11일 전체 정산 흐름(월 마감 배치 포함) 부하 검증 후 최종 확정합니다. JVM 4개 서비스는 `JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75"`로 컨테이너 한도 내에서 힙을 자동 제한하며, 모든 컨테이너에 `TZ=Asia/Seoul`을 적용합니다.
+
+| 서비스 | 이미지 / 런타임 | `mem_limit` (잠정) | Staging 유휴 실측 | 로컬 흐름 실측 (`docker stats`) | 디스크 (이미지 + 데이터) |
+| --- | --- | :---: | :---: | :---: | --- |
+| `oracle-db` | `gvenzl/oracle-free:23-slim-faststart` | `3g` | `2.11 GiB` | `2.25 GiB` (74.9%) | 6 ~ 12 GB |
+| `postgres-db` | `postgres:16-alpine` | `512m` | `81 MiB` | `100 MiB` (19.6%) | 1 ~ 3 GB |
+| `backend` | Spring Boot 3 / Java 17 | `1536m` | `325 MiB` | `308 MiB` (20.0%) | 1 ~ 2 GB |
+| `mock-card` | Spring Boot 3 / Java 17 | `512m` | `209 MiB` | `201 MiB` (39.3%) | 1 GB |
+| `mock-bank` | Spring Boot 3 / Java 17 | `512m` | `217 MiB` | `209 MiB` (40.7%) | 1 GB |
+| `mock-erp` | Spring Boot 3 / Java 17 | `512m` | `212 MiB` | `201 MiB` (39.3%) | 1 GB |
+| `frontend` | `nginx:1.27-alpine` (정적 SPA) | `128m` | `4.5 MiB` | `9.6 MiB` (7.5%) | 0.2 GB |
+| `nginx` | `nginx:1.27-alpine` (리버스 프록시) | `128m` | `7.1 MiB` | `10.2 MiB` (8.0%) | 0.2 GB |
+| OS + Docker 데몬 + 빌드 캐시 + 로그 | Ubuntu 24.04 LTS + Docker | — | 전체 `4.0 / 15 GiB` | — | 15 ~ 25 GB |
 
 ### 최소 사양 vs 권장 사양
 | 구분 | CPU | RAM | 디스크 | 비고 |

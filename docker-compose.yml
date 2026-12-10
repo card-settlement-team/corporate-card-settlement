@@ -2,9 +2,11 @@ services:
   oracle-db:
     image: gvenzl/oracle-free:23-slim-faststart
     restart: unless-stopped
+    mem_limit: 3g
     ports:
       - "127.0.0.1:${ORACLE_PORT:-1521}:1521"
     environment:
+      TZ: Asia/Seoul
       ORACLE_PASSWORD: ${ORACLE_PASSWORD:?ORACLE_PASSWORD is required}
       DB_OWNER_USER: ${DB_OWNER_USER:-CCS_OWNER}
       DB_OWNER_PASSWORD: ${DB_OWNER_PASSWORD:?DB_OWNER_PASSWORD is required}
@@ -25,9 +27,11 @@ services:
   postgres-db:
     image: postgres:16-alpine
     restart: unless-stopped
+    mem_limit: 512m
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     environment:
+      TZ: Asia/Seoul
       POSTGRES_USER: ${POSTGRES_SUPERUSER:?POSTGRES_SUPERUSER is required}
       POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?POSTGRES_SUPERUSER_PASSWORD is required}
       POSTGRES_DB: postgres
@@ -57,9 +61,12 @@ services:
       context: ./mock-card
     image: card-settlement/mock-card:local
     restart: unless-stopped
+    mem_limit: 512m
     ports:
       - "127.0.0.1:${MOCK_CARD_PORT:-8081}:8081"
     environment:
+      TZ: Asia/Seoul
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75"
       MOCK_CARD_PORT: 8081
       POSTGRES_HOST: postgres-db
       POSTGRES_PORT: 5432
@@ -77,9 +84,12 @@ services:
       context: ./mock-bank
     image: card-settlement/mock-bank:local
     restart: unless-stopped
+    mem_limit: 512m
     ports:
       - "127.0.0.1:${MOCK_BANK_PORT:-8082}:8082"
     environment:
+      TZ: Asia/Seoul
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75"
       MOCK_BANK_PORT: 8082
       POSTGRES_HOST: postgres-db
       POSTGRES_PORT: 5432
@@ -97,9 +107,12 @@ services:
       context: ./mock-erp
     image: card-settlement/mock-erp:local
     restart: unless-stopped
+    mem_limit: 512m
     ports:
       - "127.0.0.1:${MOCK_ERP_PORT:-8083}:8083"
     environment:
+      TZ: Asia/Seoul
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75"
       MOCK_ERP_PORT: 8083
       POSTGRES_HOST: postgres-db
       POSTGRES_PORT: 5432
@@ -117,9 +130,12 @@ services:
       context: ./backend
     image: card-settlement/backend:local
     restart: unless-stopped
+    mem_limit: 1536m
     ports:
       - "127.0.0.1:${BACKEND_PORT:-8080}:8080"
     environment:
+      TZ: Asia/Seoul
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75"
       DB_URL: jdbc:oracle:thin:@//oracle-db:1521/FREEPDB1
       DB_APP_USER: ${DB_APP_USER:-CCS_APP}
       DB_APP_PASSWORD: ${DB_APP_PASSWORD:?DB_APP_PASSWORD is required}
@@ -150,8 +166,11 @@ services:
         VITE_USE_MOCK: "false"
     image: card-settlement/frontend:local
     restart: unless-stopped
+    mem_limit: 128m
     ports:
       - "127.0.0.1:${FRONTEND_PORT:-3000}:80"
+    environment:
+      TZ: Asia/Seoul
     networks:
       - card-settlement-net
 
@@ -160,10 +179,12 @@ services:
       context: ./infra/nginx
     image: card-settlement/nginx:local
     restart: unless-stopped
+    mem_limit: 128m
     ports:
       - "127.0.0.1:${NGINX_HTTP_PORT:-18080}:80"
       - "127.0.0.1:${NGINX_HTTPS_PORT:-18443}:443"
     environment:
+      TZ: Asia/Seoul
       NGINX_SERVER_NAME: ${NGINX_SERVER_NAME:-localhost}
       NGINX_HTTPS_PORT: ${NGINX_HTTPS_PORT:-18443}
       BACKEND_UPSTREAM: ${BACKEND_UPSTREAM:-http://backend:8080}
