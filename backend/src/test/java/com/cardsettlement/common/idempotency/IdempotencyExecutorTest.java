@@ -59,7 +59,7 @@ class IdempotencyExecutorTest extends OracleTestSupport {
 
     @BeforeEach
     void createProbeTableAndMember() {
-        // Flyway가 끝난 뒤(스프링 컨텍스트 로드 뒤)에 만들어야 함. 먼저 만들면 Flyway가 빈 스키마가 아니라고 멈춤
+        // 마이그레이션(OracleTestSupport 초기화) 뒤에 만들어야 함. 먼저 만들면 Flyway가 빈 스키마가 아니라고 멈춤
         JdbcTemplate owner = ownerJdbc();
         if (owner.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'IDEM_PROBE'", Integer.class) == 0) {
             owner.execute("CREATE TABLE idem_probe (probe_id NUMBER(19), note VARCHAR2(50))");

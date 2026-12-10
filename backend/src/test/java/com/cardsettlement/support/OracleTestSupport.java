@@ -24,9 +24,11 @@ import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.oracle.OracleContainer;
 
 import com.cardsettlement.common.config.ClockConfig;
+import com.cardsettlement.common.db.DbMigration;
 
 /**
- * Oracle Free 컨테이너를 테스트 전체에서 하나 띄우고, 앱은 CCS_APP, Flyway는 CCS_OWNER로 붙임.
+ * Oracle Free 컨테이너를 테스트 전체에서 하나 띄우고, 앱은 CCS_APP으로 붙임.
+ * 스키마는 배포와 같은 DbMigration으로 CCS_OWNER가 한 번 만듦.
  * 테스트 메서드에 @Transactional을 붙이지 않음. 실제 커밋·락·UNIQUE로 검증
  */
 @SpringBootTest
@@ -49,6 +51,7 @@ public abstract class OracleTestSupport {
     static {
         ORACLE.start();
         createAccounts();
+        DbMigration.migrate(ORACLE.getJdbcUrl(), OWNER_USER, OWNER_PASSWORD);
     }
 
     @DynamicPropertySource
@@ -56,9 +59,6 @@ public abstract class OracleTestSupport {
         registry.add("spring.datasource.url", ORACLE::getJdbcUrl);
         registry.add("spring.datasource.username", () -> APP_USER);
         registry.add("spring.datasource.password", () -> APP_PASSWORD);
-        registry.add("spring.flyway.url", ORACLE::getJdbcUrl);
-        registry.add("spring.flyway.user", () -> OWNER_USER);
-        registry.add("spring.flyway.password", () -> OWNER_PASSWORD);
         // 캐시된 테스트 컨텍스트마다 풀이 10개씩 채워 두면 Oracle processes(200)가 차서 ORA-12516
         registry.add("spring.datasource.hikari.minimum-idle", () -> "1");
         registry.add("spring.datasource.hikari.idle-timeout", () -> "10000");
