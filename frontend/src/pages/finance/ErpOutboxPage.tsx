@@ -110,8 +110,15 @@ export function ErpOutboxPage() {
     {
       title: '마지막 오류',
       dataIndex: 'lastErrorMessage',
-      render: (v: string | null) =>
-        v ? (
+      // 전송됨이 된 뒤에도 서버는 마지막 오류를 지우지 않는다. 그때는 지난 기록으로 흐리게 보인다
+      render: (v: string | null, r) =>
+        v && r.sendStatus === 'SENT' ? (
+          <Tooltip title="보내기 전에 났던 오류예요. 다시 보내서 전송됐어요.">
+            <Typography.Text type="secondary" style={{ fontSize: 13 }}>
+              {v}
+            </Typography.Text>
+          </Tooltip>
+        ) : v ? (
           <Typography.Text type="danger" style={{ fontSize: 13 }}>
             {v}
           </Typography.Text>
