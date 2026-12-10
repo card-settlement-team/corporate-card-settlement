@@ -33,7 +33,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
   group: deploy-${{ inputs.environment }}
@@ -106,13 +105,12 @@ jobs:
             exit 1
           fi
 
-      - name: Configure AWS credentials (OIDC for temporary runner SSH)
+      - name: Configure AWS credentials (least-privilege Lightsail SSH firewall only)
         if: ${{ vars.LIGHTSAIL_INSTANCE_NAME != '' }}
         uses: aws-actions/configure-aws-credentials@v4
-        env:
-          AWS_STS_REGIONAL_ENDPOINTS: regional
         with:
-          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-access-key-id: ${{ secrets.AWS_LIGHTSAIL_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_LIGHTSAIL_SECRET_ACCESS_KEY }}
           aws-region: ${{ vars.AWS_DEPLOY_REGION || 'ap-southeast-2' }}
 
       - name: Open temporary Lightsail SSH port for current runner IP only
