@@ -108,6 +108,45 @@ is_service_running() {
   [[ -n "$(docker compose "${COMPOSE_ARGS[@]}" ps -q --status running "${svc}" 2>/dev/null || true)" ]]
 }
 
+has_compose_service() {
+  local svc="$1"
+  grep -qx "${svc}" < <(docker compose "${COMPOSE_ARGS[@]}" config --services 2>/dev/null)
+}
+
+start_services_preserving_scope() {
+  local mock_svcs=()
+  local has_backend="false"
+  local svc
+  for svc in "$@"; do
+    if [[ "${svc}" == "backend" ]]; then
+      has_backend="true"
+    else
+      mock_svcs+=("${svc}")
+    fi
+  done
+
+  if [[ ${#mock_svcs[@]} -gt 0 ]]; then
+    if ! docker compose "${COMPOSE_ARGS[@]}" up -d --no-build --no-deps "${mock_svcs[@]}" >/dev/null; then
+      error "서비스 재기동 실패: ${mock_svcs[*]}"
+      return 1
+    fi
+  fi
+
+  if [[ "${has_backend}" == "true" ]]; then
+    if has_compose_service "db-migrate"; then
+      log "backend 재기동 전 db-migrate 실행 및 성공 확인"
+      if ! docker compose "${COMPOSE_ARGS[@]}" up --no-build --no-deps --exit-code-from db-migrate db-migrate >/dev/null; then
+        error "db-migrate 실행에 실패하여 backend를 재기동할 수 없습니다."
+        return 1
+      fi
+    fi
+    if ! docker compose "${COMPOSE_ARGS[@]}" up -d --no-build --no-deps backend >/dev/null; then
+      error "backend 서비스 재기동 실패"
+      return 1
+    fi
+  fi
+}
+
 stop_writers_for_backup() {
   if [[ "${KEEP_BACKEND_RUNNING}" == "true" ]]; then
     log "--keep-backend-running 옵션으로 쓰기 서비스 중지를 생략합니다."
@@ -133,9 +172,16 @@ restart_stopped_writers() {
   if [[ ${#STOPPED_WRITERS[@]} -eq 0 ]]; then
     return 0
   fi
-  log "백업 전 중지했던 서비스 재기동: ${STOPPED_WRITERS[*]}"
-  docker compose "${COMPOSE_ARGS[@]}" start "${STOPPED_WRITERS[@]}" >/dev/null || warn "일부 서비스 재기동 실패: ${STOPPED_WRITERS[*]}"
+  local targets=("${STOPPED_WRITERS[@]}")
   STOPPED_WRITERS=()
+  log "백업 전 중지했던 서비스 재기동: ${targets[*]}"
+  start_services_preserving_scope "${targets[@]}"
+}
+
+cleanup_on_exit() {
+  if [[ ${#STOPPED_WRITERS[@]} -gt 0 ]]; then
+    restart_stopped_writers || warn "비정상 종료 복구 중 일부 서비스 재기동 실패"
+  fi
 }
 
 get_oracle_volume_name() {
@@ -309,7 +355,7 @@ main() {
   if [[ "${DRY_RUN}" != "true" ]]; then
     mkdir -p "${BACKUP_DIR}"
     chmod 700 "${BACKUP_DIR}"
-    trap restart_stopped_writers EXIT
+    trap cleanup_on_exit EXIT
   fi
 
   stop_writers_for_backup

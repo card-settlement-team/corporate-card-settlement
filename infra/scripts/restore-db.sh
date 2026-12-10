@@ -136,6 +136,45 @@ is_service_running() {
   [[ -n "$(docker compose "${COMPOSE_ARGS[@]}" ps -q --status running "${svc}" 2>/dev/null || true)" ]]
 }
 
+has_compose_service() {
+  local svc="$1"
+  grep -qx "${svc}" < <(docker compose "${COMPOSE_ARGS[@]}" config --services 2>/dev/null)
+}
+
+start_services_preserving_scope() {
+  local mock_svcs=()
+  local has_backend="false"
+  local svc
+  for svc in "$@"; do
+    if [[ "${svc}" == "backend" ]]; then
+      has_backend="true"
+    else
+      mock_svcs+=("${svc}")
+    fi
+  done
+
+  if [[ ${#mock_svcs[@]} -gt 0 ]]; then
+    if ! docker compose "${COMPOSE_ARGS[@]}" up -d --no-build --no-deps "${mock_svcs[@]}" >/dev/null; then
+      error "서비스 재기동 실패: ${mock_svcs[*]}"
+      return 1
+    fi
+  fi
+
+  if [[ "${has_backend}" == "true" ]]; then
+    if has_compose_service "db-migrate"; then
+      log "backend 재기동 전 db-migrate 실행 및 성공 확인"
+      if ! docker compose "${COMPOSE_ARGS[@]}" up --no-build --no-deps --exit-code-from db-migrate db-migrate >/dev/null; then
+        error "db-migrate 실행에 실패하여 backend를 재기동할 수 없습니다."
+        return 1
+      fi
+    fi
+    if ! docker compose "${COMPOSE_ARGS[@]}" up -d --no-build --no-deps backend >/dev/null; then
+      error "backend 서비스 재기동 실패"
+      return 1
+    fi
+  fi
+}
+
 get_oracle_volume_name() {
   local cid
   cid="$(docker compose "${COMPOSE_ARGS[@]}" ps -a -q oracle-db)"
@@ -267,20 +306,20 @@ restore_postgres() {
     error "PostgreSQL 복구 중 예상치 못한 오류가 발생했습니다 (로그: ${restore_log}):"
     printf '%s\n' "${unexpected_errors}" >&2
     if [[ ${#stopped_mocks[@]} -gt 0 ]]; then
-      docker compose "${COMPOSE_ARGS[@]}" start "${stopped_mocks[@]}" >/dev/null || true
+      start_services_preserving_scope "${stopped_mocks[@]}" || true
     fi
     return 1
   fi
 
   if ! verify_postgres_restore; then
     if [[ ${#stopped_mocks[@]} -gt 0 ]]; then
-      docker compose "${COMPOSE_ARGS[@]}" start "${stopped_mocks[@]}" >/dev/null || true
+      start_services_preserving_scope "${stopped_mocks[@]}" || true
     fi
     return 1
   fi
 
   if [[ ${#stopped_mocks[@]} -gt 0 ]]; then
-    docker compose "${COMPOSE_ARGS[@]}" start "${stopped_mocks[@]}" >/dev/null
+    start_services_preserving_scope "${stopped_mocks[@]}" || return 1
   fi
   log "PostgreSQL 복구 및 검증 완료 (로그: ${restore_log})"
 }
@@ -345,7 +384,7 @@ main() {
 
   if [[ "${BACKEND_WAS_RUNNING}" == "true" ]]; then
     log "복구 종료 후 backend 서비스 재기동"
-    docker compose "${COMPOSE_ARGS[@]}" start backend >/dev/null || rc=1
+    start_services_preserving_scope backend || rc=1
   fi
 
   if [[ "${rc}" -ne 0 ]]; then
