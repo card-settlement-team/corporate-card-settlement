@@ -118,7 +118,6 @@ jobs:
         env:
           AWS_REGION: ${{ vars.AWS_DEPLOY_REGION || 'ap-southeast-2' }}
           LIGHTSAIL_INSTANCE: ${{ vars.LIGHTSAIL_INSTANCE_NAME }}
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           SSH_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
         run: |
           set -euo pipefail
@@ -163,19 +162,6 @@ jobs:
           echo "RUNNER_SSH_OPENED=true" >> "${GITHUB_ENV}"
           echo "Opened temporary TCP ${SSH_PORT} for runner IP ${RUNNER_IP}/32"
 
-          # Lightsail 방화벽 규칙 전파 대기 (최대 30초)
-          ready="false"
-          for _ in $(seq 1 15); do
-            if nc -z -w 3 "${DEPLOY_HOST}" "${SSH_PORT}" 2>/dev/null; then
-              ready="true"
-              break
-            fi
-            sleep 2
-          done
-          if [[ "${ready}" != "true" ]]; then
-            echo "::warning::Lightsail TCP ${SSH_PORT} 전파 확인이 30초 내에 완료되지 않았습니다. SSH 연결을 계속 시도합니다."
-          fi
-
       - name: Configure SSH client
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
@@ -187,6 +173,35 @@ jobs:
           chmod 600 "${HOME}/.ssh/deploy_key"
           printf '%s\n' "${DEPLOY_SSH_KNOWN_HOSTS}" > "${HOME}/.ssh/known_hosts"
           chmod 644 "${HOME}/.ssh/known_hosts"
+
+      - name: Wait for SSH connectivity (max 5 attempts, 10s interval)
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          set -euo pipefail
+          SSH_PORT="${DEPLOY_PORT:-22}"
+          for attempt in 1 2 3 4 5; do
+            if ssh \
+              -i "${HOME}/.ssh/deploy_key" \
+              -p "${SSH_PORT}" \
+              -o BatchMode=yes \
+              -o StrictHostKeyChecking=yes \
+              -o UserKnownHostsFile="${HOME}/.ssh/known_hosts" \
+              -o ConnectTimeout=10 \
+              "${DEPLOY_USER}@${DEPLOY_HOST}" \
+              true; then
+              echo "SSH connectivity verified (attempt ${attempt}/5)"
+              exit 0
+            fi
+            if [[ "${attempt}" -lt 5 ]]; then
+              echo "SSH connection not ready (attempt ${attempt}/5); waiting 10s for Lightsail firewall propagation..."
+              sleep 10
+            fi
+          done
+          echo "::error::SSH 연결 확인이 5회(10초 간격) 모두 실패했습니다."
+          exit 1
 
       - name: Execute remote deployment script over SSH
         env:
@@ -201,7 +216,8 @@ jobs:
           set -euo pipefail
           SSH_PORT="${DEPLOY_PORT:-22}"
 
-          # 인자를 원격 쉘 문자열에 직접 보간하지 않고 bash -s 위치 인자로 안전하게 전달
+          # SSH 연결 확인 성공 후 실제 배포 명령은 한 번만 실행 (무조건 재시도 금지)
+          # 원격 refs만 fetch하여 기존 HEAD(롤백 기준 커밋)를 보존한 상태에서 대상 ref의 최신 deploy.sh를 실행
           ssh \
             -i "${HOME}/.ssh/deploy_key" \
             -p "${SSH_PORT}" \
@@ -218,11 +234,32 @@ jobs:
           dry_run="$4"
 
           cd -- "${deploy_path}"
+          git fetch --tags --prune origin
+
+          target_sha=""
+          if git rev-parse --verify --quiet "refs/remotes/origin/${target_ref}^{commit}" >/dev/null; then
+            target_sha="$(git rev-parse "refs/remotes/origin/${target_ref}^{commit}")"
+          elif git rev-parse --verify --quiet "${target_ref}^{commit}" >/dev/null; then
+            target_sha="$(git rev-parse "${target_ref}^{commit}")"
+          else
+            echo "배포 대상 ref를 찾을 수 없습니다: ${target_ref}" >&2
+            exit 1
+          fi
+
+          current_sha="$(git rev-parse HEAD)"
+          echo "[CD] 서버 현재 커밋(롤백 기준): ${current_sha} ($(git show -s --format='%h %s' "${current_sha}"))"
+          echo "[CD] 실행할 최신 deploy.sh 기준 커밋: ${target_sha} ($(git show -s --format='%h %s' "${target_sha}"))"
+
+          tmp_deploy="$(mktemp /tmp/ccs-deploy-XXXXXX.sh)"
+          trap 'rm -f "${tmp_deploy}"' EXIT
+          git show "${target_sha}:infra/scripts/deploy.sh" > "${tmp_deploy}"
+          chmod 700 "${tmp_deploy}"
+
           args=(--ref "${target_ref}" --health-timeout "${health_timeout}")
           if [[ "${dry_run}" == "true" ]]; then
             args+=(--dry-run)
           fi
-          exec ./infra/scripts/deploy.sh "${args[@]}"
+          DEPLOY_REPO_ROOT="${deploy_path}" bash "${tmp_deploy}" "${args[@]}"
           REMOTE_EOF
 
       - name: Close temporary Lightsail SSH port for runner IP

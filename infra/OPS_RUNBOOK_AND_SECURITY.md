@@ -245,8 +245,10 @@ Oracle은 DDL(`CREATE`/`ALTER`)이 실행 즉시 자동 커밋되므로, Flyway 
 ### SSH 및 GitHub Actions CD 보안
 - [ ] `PermitRootLogin no`, `PasswordAuthentication no`, Ed25519 키 전용 로그인 및 `fail2ban` 활성화
 - [ ] `DEPLOY_SSH_KNOWN_HOSTS` 등록 전 Lightsail 콘솔에서 `ssh-keygen -lf` 지문 일치 검증
-- [ ] GitHub Environment(`staging`/`production`)에 **Required reviewers** 수동 승인 규칙 활성화
+- [ ] GitHub Environment(`production`)에 **Required reviewers** 수동 승인 규칙 활성화
 - [ ] `deploy-cd` 기본값 `dry_run=true` 유지
+- [ ] CD 전용 IAM 사용자(`ccs-cd-lightsail-fw`)는 `lightsail:GetInstancePortStates`, `lightsail:PutInstancePublicPorts` 2개 권한만 유지
+- [ ] **발표 종료 후 운영 정리**: CD 전용 IAM 사용자(`ccs-cd-lightsail-fw`)의 AWS 액세스 키 삭제(또는 비활성화) 및 GitHub Environment의 `AWS_LIGHTSAIL_ACCESS_KEY_ID`·`AWS_LIGHTSAIL_SECRET_ACCESS_KEY` 삭제
 
 ### TLS, 인증 및 데이터 보호
 - [ ] `.env` 권한 `600`, Git 미추적, `change_me_*` 플레이스홀더 0건 확인 (`MOCK_ERP_DB_PASSWORD` 포함)
