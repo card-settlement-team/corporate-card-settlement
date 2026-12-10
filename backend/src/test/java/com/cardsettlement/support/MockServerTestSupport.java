@@ -1,12 +1,18 @@
 package com.cardsettlement.support;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -17,7 +23,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import org.junit.jupiter.api.AfterEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -32,22 +40,29 @@ import org.testcontainers.utility.MountableFile;
 
 import com.github.dockerjava.api.exception.NotFoundException;
 
+import com.cardsettlement.card.dto.CardTransactionItem;
+import com.cardsettlement.card.dto.CardTransactionPage;
+import com.cardsettlement.card.dto.CollectResult;
+import com.cardsettlement.card.service.CardTransactionCollectService;
 import com.cardsettlement.recon.dto.BankTransferListResponse;
+import com.cardsettlement.recon.dto.CardBillResponse;
 
 /**
- * 모의 은행(mock-bank), 모의 ERP(mock-erp) 이미지를 PostgreSQL과 함께 컨테이너로 띄우고 메인 서버가 그 주소로 부름.
+ * 모의 카드사(mock-card), 모의 은행(mock-bank), 모의 ERP(mock-erp) 이미지를 PostgreSQL과 함께 컨테이너로 띄우고 메인 서버가 그 주소로 부름.
  * 이미지는 CI가 저장소의 모의 서버로 빌드한 card-settlement/mock-*:local. 이체 상태와 이력 조회는 TransferTestSupport와 같은 모양.
  */
 @AutoConfigureMockMvc
 public abstract class MockServerTestSupport extends OracleTestSupport {
 
     protected static final String WITHDRAW_ACCOUNT_NO = "100-000-000001";
+    private static final String CARD_IMAGE = "card-settlement/mock-card:local";
     private static final String BANK_IMAGE = "card-settlement/mock-bank:local";
     private static final String ERP_IMAGE = "card-settlement/mock-erp:local";
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
     protected static final Instant BASE_TIME = Instant.parse("2026-12-08T01:00:00Z");
 
     private static final Network NETWORK = Network.newNetwork();
+    private static final String CARD_DB_PASSWORD = "test_card_pw";
     private static final String BANK_DB_PASSWORD = "test_bank_pw";
     private static final String ERP_DB_PASSWORD = "test_erp_pw";
 
@@ -58,7 +73,7 @@ public abstract class MockServerTestSupport extends OracleTestSupport {
             .withEnv("POSTGRES_PASSWORD", "test_pg_superuser")
             .withEnv("MOCK_CARD_DB", "mock_card")
             .withEnv("MOCK_CARD_DB_USER", "mock_card")
-            .withEnv("MOCK_CARD_DB_PASSWORD", "test_card_pw")
+            .withEnv("MOCK_CARD_DB_PASSWORD", CARD_DB_PASSWORD)
             .withEnv("MOCK_BANK_DB", "mock_bank")
             .withEnv("MOCK_BANK_DB_USER", "mock_bank")
             .withEnv("MOCK_BANK_DB_PASSWORD", BANK_DB_PASSWORD)
@@ -70,6 +85,18 @@ public abstract class MockServerTestSupport extends OracleTestSupport {
                     "/docker-entrypoint-initdb.d/01-init-mock-dbs.sh")
             // 초기화 스크립트 뒤 재시작까지 끝나야 접속 가능. 준비 완료 로그가 두 번 찍힘
             .waitingFor(Wait.forLogMessage(".*database system is ready to accept connections.*\\s", 2)
+                    .withStartupTimeout(Duration.ofSeconds(120)));
+
+    protected static final GenericContainer<?> MOCK_CARD = new GenericContainer<>(CARD_IMAGE)
+            .withNetwork(NETWORK)
+            .withNetworkAliases("mock-card")
+            .withExposedPorts(8081)
+            .withEnv("MOCK_CARD_DB_URL", "jdbc:postgresql://postgres-db:5432/mock_card")
+            .withEnv("MOCK_CARD_DB_USER", "mock_card")
+            .withEnv("MOCK_CARD_DB_PASSWORD", CARD_DB_PASSWORD)
+            .withEnv("TZ", "Asia/Seoul")
+            .dependsOn(POSTGRES)
+            .waitingFor(Wait.forHttp("/actuator/health").forPort(8081).forStatusCode(200)
                     .withStartupTimeout(Duration.ofSeconds(120)));
 
     protected static final GenericContainer<?> MOCK_BANK = new GenericContainer<>(BANK_IMAGE)
@@ -98,9 +125,13 @@ public abstract class MockServerTestSupport extends OracleTestSupport {
 
     private static final RestTemplate REST = new RestTemplate();
 
+    private static final AtomicInteger APPROVAL_SEQ = new AtomicInteger();
+
     static {
+        requireLocalImage(CARD_IMAGE, "./mock-card");
         requireLocalImage(BANK_IMAGE, "./mock-bank");
         requireLocalImage(ERP_IMAGE, "./mock-erp");
+        MOCK_CARD.start();
         MOCK_BANK.start();
         MOCK_ERP.start();
     }
@@ -126,8 +157,19 @@ public abstract class MockServerTestSupport extends OracleTestSupport {
 
     @DynamicPropertySource
     static void mockServerUrls(DynamicPropertyRegistry registry) {
+        registry.add("external.card-base-url", MockServerTestSupport::cardBaseUrl);
         registry.add("external.bank-base-url", MockServerTestSupport::bankBaseUrl);
         registry.add("external.erp-base-url", MockServerTestSupport::erpBaseUrl);
+    }
+
+    // 카드사 모드는 서버 전체에 걸려 다음 테스트의 수신과 청구에 남지 않게 되돌림
+    @AfterEach
+    void resetCardMode() {
+        cardMode("NORMAL", null, null);
+    }
+
+    protected static String cardBaseUrl() {
+        return "http://" + MOCK_CARD.getHost() + ":" + MOCK_CARD.getMappedPort(8081);
     }
 
     protected static String bankBaseUrl() {
@@ -136,6 +178,92 @@ public abstract class MockServerTestSupport extends OracleTestSupport {
 
     protected static String erpBaseUrl() {
         return "http://" + MOCK_ERP.getHost() + ":" + MOCK_ERP.getMappedPort(8083);
+    }
+
+    /**
+     * 모의 카드사 장애 모드(IF-SIM-001). NORMAL, DUPLICATE(내역 응답에 같은 거래 두 번), WRONG_BILL(청구액에 차액)
+     */
+    protected static void cardMode(String mode, Long diffAmount, String cardCompanyCode) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("mode", mode);
+        body.put("diffAmount", diffAmount);
+        body.put("cardCompanyCode", cardCompanyCode);
+        REST.postForEntity(cardBaseUrl() + "/sim/mode", body, Map.class);
+    }
+
+    /**
+     * 모의 카드사에 승인 거래를 발생시킴(IF-SIM-002). 카드사 등록 일시는 모의 카드사의 실제 현재 시각
+     */
+    protected static CardTransactionItem cardApproval(String cardRefNo, String approvalNo, long totalAmount,
+                                                      OffsetDateTime transactedAt) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("transactionType", "APPROVAL");
+        body.put("cardRefNo", cardRefNo);
+        body.put("approvalNo", approvalNo);
+        body.put("totalAmount", BigDecimal.valueOf(totalAmount));
+        body.put("merchantName", "모의카드사테스트가맹점");
+        body.put("transactedAt", transactedAt.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME));
+        return REST.postForObject(cardBaseUrl() + "/sim/transactions", body, SimTransaction.class).item();
+    }
+
+    /**
+     * 전액 취소. 취소 일시를 주지 않으면 모의 카드사의 현재 시각이 되어 청구월이 원 승인과 달라짐
+     */
+    protected static CardTransactionItem cardCancel(String cardRefNo, String approvalNo, OffsetDateTime transactedAt) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("transactionType", "CANCEL");
+        body.put("cardRefNo", cardRefNo);
+        body.put("approvalNo", approvalNo);
+        body.put("transactedAt", transactedAt.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME));
+        return REST.postForObject(cardBaseUrl() + "/sim/transactions", body, SimTransaction.class).item();
+    }
+
+    /**
+     * 모의 카드사가 실제로 보내는 내역 응답(IF-CARD-001). 메인 서버를 거치지 않고 카드사 쪽 응답을 직접 확인
+     */
+    protected static List<CardTransactionItem> cardTransactions(OffsetDateTime from, OffsetDateTime to) {
+        // RestTemplate은 '+09:00'의 '+'를 인코딩하지 않아 모의 카드사에서 공백이 됨. UTC(Z)로 보냄
+        return REST.getForObject(cardBaseUrl() + "/transactions?from={from}&to={to}&page=1&size=1000",
+                CardTransactionPage.class, from.withOffsetSameInstant(ZoneOffset.UTC).toString(),
+                to.withOffsetSameInstant(ZoneOffset.UTC).toString()).items();
+    }
+
+    /**
+     * 모의 카드사가 실제로 보내는 월 청구 총액(IF-CARD-002)
+     */
+    protected static CardBillResponse cardBills(String month) {
+        return REST.getForObject(cardBaseUrl() + "/bills?month={month}", CardBillResponse.class, month);
+    }
+
+    /**
+     * 테스트끼리 겹치지 않는 승인번호. 모의 카드사 DB는 테스트 실행 동안 하나라 앞 테스트의 거래가 남아 있음
+     */
+    protected static String newApprovalNo(String prefix) {
+        return prefix + String.format("%06d%03d", System.currentTimeMillis() % 1_000_000, APPROVAL_SEQ.incrementAndGet());
+    }
+
+    /**
+     * 모의 카드사는 실제 시각으로 등록 일시를 남기므로 수신 조회 끝(to)을 지금으로 맞춤.
+     * 조회 시작은 우리가 저장한 등록 일시 최댓값 − 5분이라, 다른 테스트가 미래 일시를 남겼으면 방금 만든 거래를 못 받음
+     */
+    protected void alignClockToNow() {
+        Instant now = Instant.now();
+        LocalDateTime maxRegisteredAt = ownerJdbc().queryForObject(
+                "SELECT MAX(registered_at) FROM card_transaction", LocalDateTime.class);
+        if (maxRegisteredAt != null) {
+            assertThat(maxRegisteredAt)
+                    .as("card_transaction에 지금보다 늦은 등록 일시가 있어 수신 구간이 방금 만든 거래보다 뒤에서 시작함")
+                    .isBeforeOrEqualTo(LocalDateTime.ofInstant(now, KST));
+        }
+        clock.setInstant(now);
+    }
+
+    protected CollectResult collectNow(CardTransactionCollectService collectService, String requestedBy) {
+        alignClockToNow();
+        return collectService.collect(requestedBy);
+    }
+
+    public record SimTransaction(CardTransactionItem item) {
     }
 
     /**

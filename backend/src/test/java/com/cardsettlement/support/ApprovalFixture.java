@@ -53,6 +53,32 @@ public class ApprovalFixture {
                 + "holder_member_id, department_code, created_by, updated_by) VALUES (?, ?, ?, '1234', ?, ?, ?, ?)",
                 cardId, CARD_COMPANY, "REF" + cardId, writerId, departmentCode, createdBy, createdBy);
 
+        List<Long> transactionIds = new ArrayList<>();
+        for (CardTx tx : txs) {
+            transactionIds.add(insertCardTransaction(cardId, "P3-" + next("seq_card_transaction"), "APPROVAL", tx));
+        }
+        return claimOf(writerId, approverId, departmentCode, cardId, transactionIds);
+    }
+
+    /**
+     * 카드 내역 수신으로 이미 저장된 거래로 결의를 만듦. 모의 카드사 컨테이너는 공유 기준 데이터 카드의 거래만 보냄.
+     * 결의 부서는 새로 만들어 예산과 배부가 다른 테스트와 섞이지 않게 함.
+     */
+    public SubmittedClaim submittedClaimFor(List<Long> cardTransactionIds) {
+        long writerId = next("seq_member");
+        long approverId = next("seq_member");
+        String departmentCode = "P" + writerId;
+        owner.update("INSERT INTO department (department_code, department_name, created_by, updated_by) "
+                + "VALUES (?, '결재테스트부서', ?, ?)", departmentCode, createdBy, createdBy);
+        insertMember(writerId, departmentCode, "사원");
+        insertMember(approverId, departmentCode, "팀장");
+        long cardId = owner.queryForObject("SELECT card_id FROM card_transaction WHERE card_transaction_id = ?",
+                Long.class, cardTransactionIds.get(0));
+        return claimOf(writerId, approverId, departmentCode, cardId, cardTransactionIds);
+    }
+
+    private SubmittedClaim claimOf(long writerId, long approverId, String departmentCode, long cardId,
+                                   List<Long> transactionIds) {
         long claimId = next("seq_expense_claim");
         owner.update("INSERT INTO expense_claim (claim_id, writer_member_id, approver_member_id, claim_status, "
                 + "idempotency_key, submitted_at, created_by, updated_by) VALUES (?, ?, ?, 'SUBMITTED', ?, SYSTIMESTAMP, ?, ?)",
@@ -60,17 +86,14 @@ public class ApprovalFixture {
         owner.update("INSERT INTO expense_claim_allocation (claim_allocation_id, claim_id, department_code, "
                 + "allocation_rate, created_by, updated_by) VALUES (seq_expense_claim_allocation.NEXTVAL, ?, ?, 100, ?, ?)",
                 claimId, departmentCode, createdBy, createdBy);
-
-        List<Long> transactionIds = new ArrayList<>();
-        for (CardTx tx : txs) {
-            long transactionId = insertCardTransaction(cardId, "P3-" + next("seq_card_transaction"), "APPROVAL", tx);
+        for (long transactionId : transactionIds) {
             owner.update("INSERT INTO expense_claim_item (claim_item_id, claim_id, card_transaction_id, account_code, "
                     + "purpose, created_by, updated_by) VALUES (seq_expense_claim_item.NEXTVAL, ?, ?, '811', '팀 회식', ?, ?)",
                     claimId, transactionId, createdBy, createdBy);
-            transactionIds.add(transactionId);
         }
         defaultBudgets(claimId, departmentCode);
-        return new SubmittedClaim(claimId, departmentCode, writerId, approverId, "login" + approverId, cardId, transactionIds);
+        return new SubmittedClaim(claimId, departmentCode, writerId, approverId, "login" + approverId, cardId,
+                List.copyOf(transactionIds));
     }
 
     /**
