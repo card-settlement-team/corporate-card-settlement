@@ -286,7 +286,7 @@ export function ApprovalsPage() {
             ]}
           />
           <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-            {box === 'PENDING' ? '오래 기다린 결의부터 보여요. 줄을 누르면 내용을 자세히 볼 수 있어요.' : '내가 승인·반려한 결의예요.'}
+            {box === 'PENDING' ? '최근에 올라온 결의부터 보여요. 줄을 누르면 내용을 자세히 볼 수 있어요.' : '내가 승인·반려한 결의예요.'}
           </Typography.Text>
         </Flex>
 

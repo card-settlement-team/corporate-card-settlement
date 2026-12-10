@@ -63,7 +63,7 @@ export const SIM_MODES: Record<SimServer, { mode: string; label: string; descrip
   ],
   erp: [
     { mode: 'NORMAL', label: '정상', description: '확정 전표를 받아요.' },
-    { mode: 'FAILURE', label: '일시 장애', description: '전표 전송에 503으로 응답해요. 아웃박스가 다시 보내야 해요(선택 기능).' },
+    { mode: 'FAILURE', label: '일시 장애', description: '전표 전송에 503으로 응답해요. 승인은 그대로 되고, 정상으로 돌리면 같은 전표번호로 다시 보내요.' },
   ],
 }
 

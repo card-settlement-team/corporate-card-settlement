@@ -388,8 +388,8 @@ function ModeCard({
         <Alert
           type="info"
           showIcon
-          title="모의 ERP가 꺼져 있어요"
-          description="ERP 전송은 선택 기능이라 아직 모의 ERP 서버를 띄우지 않았어요. 카드사·은행 시연에는 영향이 없어요."
+          title="모의 ERP에 연결되지 않아요"
+          description="모의 ERP 컨테이너가 꺼져 있어요. 켠 뒤 이 화면을 새로 고치면 돼요. 카드사·은행 시연에는 영향이 없어요."
         />
       ) : query.isError ? (
         <ErrorAlert error={query.error} />
