@@ -9,10 +9,8 @@ spring:
     hikari:
       connection-init-sql: ALTER SESSION SET CURRENT_SCHEMA = CCS_OWNER
   flyway:
-    # 스키마 변경은 객체 소유 계정 CCS_OWNER로만
-    url: ${DB_URL:jdbc:oracle:thin:@//localhost:1521/FREEPDB1}
-    user: ${DB_OWNER_USER:CCS_OWNER}
-    password: ${DB_OWNER_PASSWORD}
+    # 배포 단계 DbMigration이 CCS_OWNER로 실행. 앱 컨테이너에 스키마 계정 비밀번호를 두지 않음
+    enabled: false
   batch:
     job:
       # 마감은 재무가 API로 시작. 서버 기동 때 배치가 자동으로 돌지 않게 함
