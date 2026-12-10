@@ -71,19 +71,19 @@ GitHub 저장소 **Settings → Environments**에서 `staging`, `production` 환
 현재 통합 스택(6개 컨테이너 + 향후 프론트엔드 정적 빌드)의 런타임 및 서버 내 Gradle/Vite 빌드 피크 사용량을 기준으로 산정했습니다.
 
 ### 컨테이너별 리소스 배치 및 실측 (8개 컨테이너 기준)
-> **참고**: 아래 `mem_limit` 값은 Staging 유휴 실측 및 로컬 기본 흐름 실측을 바탕으로 설정한 **초기 기준값(잠정치)**이며, 12월 11일 전체 정산 흐름(월 마감 배치 포함) 부하 검증 후 최종 확정합니다. JVM 4개 서비스는 `JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75"`로 컨테이너 한도 내에서 힙을 자동 제한하며, 모든 컨테이너에 `TZ=Asia/Seoul`을 적용합니다.
+> **참고**: 아래 표는 AWS Lightsail Staging 서버(`ap-southeast-2`, 4 vCPU / 16 GiB RAM, `2026-12-10` ERP 정상·장애 복구·반대 분개 실연동 워크로드 기준)의 `docker stats` 실측 결과를 반영했습니다. JVM 4개 서비스는 `JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75"`로 컨테이너 한도 내에서 힙을 자동 제한하며, 모든 컨테이너에 `TZ=Asia/Seoul`을 적용합니다. 12월 11일 전체 정산 흐름(월 마감 배치 포함) 부하 검증 시 피크를 최종 재확인합니다.
 
-| 서비스 | 이미지 / 런타임 | `mem_limit` (잠정) | Staging 유휴 실측 | 로컬 흐름 실측 (`docker stats`) | 디스크 (이미지 + 데이터) |
-| --- | --- | :---: | :---: | :---: | --- |
-| `oracle-db` | `gvenzl/oracle-free:23-slim-faststart` | `3g` | `2.11 GiB` | `2.25 GiB` (74.9%) | 6 ~ 12 GB |
-| `postgres-db` | `postgres:16-alpine` | `512m` | `81 MiB` | `100 MiB` (19.6%) | 1 ~ 3 GB |
-| `backend` | Spring Boot 3 / Java 17 | `1536m` | `325 MiB` | `308 MiB` (20.0%) | 1 ~ 2 GB |
-| `mock-card` | Spring Boot 3 / Java 17 | `512m` | `209 MiB` | `201 MiB` (39.3%) | 1 GB |
-| `mock-bank` | Spring Boot 3 / Java 17 | `512m` | `217 MiB` | `209 MiB` (40.7%) | 1 GB |
-| `mock-erp` | Spring Boot 3 / Java 17 | `512m` | `212 MiB` | `201 MiB` (39.3%) | 1 GB |
-| `frontend` | `nginx:1.27-alpine` (정적 SPA) | `128m` | `4.5 MiB` | `9.6 MiB` (7.5%) | 0.2 GB |
-| `nginx` | `nginx:1.27-alpine` (리버스 프록시) | `128m` | `7.1 MiB` | `10.2 MiB` (8.0%) | 0.2 GB |
-| OS + Docker 데몬 + 빌드 캐시 + 로그 | Ubuntu 24.04 LTS + Docker | — | 전체 `4.0 / 15 GiB` | — | 15 ~ 25 GB |
+| 서비스 | 이미지 / 런타임 | `mem_limit` | Staging 유휴 실측 | AWS Staging 활성 실측 (`docker stats`) | 로컬 흐름 실측 (`docker stats`) | 디스크 (이미지 + 데이터) |
+| --- | --- | :---: | :---: | :---: | :---: | --- |
+| `oracle-db` | `gvenzl/oracle-free:23-slim-faststart` | `3g` | `2.11 GiB` | `2.118 GiB` (70.60%) | `2.25 GiB` (74.9%) | 6 ~ 12 GB |
+| `postgres-db` | `postgres:16-alpine` | `512m` | `81 MiB` | `88.16 MiB` (17.22%) | `100 MiB` (19.6%) | 1 ~ 3 GB |
+| `backend` | Spring Boot 3 / Java 17 | `1536m` | `325 MiB` | `263.2 MiB` (17.13%) | `308 MiB` (20.0%) | 1 ~ 2 GB |
+| `mock-card` | Spring Boot 3 / Java 17 | `512m` | `209 MiB` | `192.6 MiB` (37.61%) | `201 MiB` (39.3%) | 1 GB |
+| `mock-bank` | Spring Boot 3 / Java 17 | `512m` | `217 MiB` | `176.6 MiB` (34.50%) | `209 MiB` (40.7%) | 1 GB |
+| `mock-erp` | Spring Boot 3 / Java 17 | `512m` | `212 MiB` | `188.3 MiB` (36.78%) | `201 MiB` (39.3%) | 1 GB |
+| `frontend` | `nginx:1.27-alpine` (정적 SPA) | `128m` | `4.5 MiB` | `5.484 MiB` (4.28%) | `9.6 MiB` (7.5%) | 0.2 GB |
+| `nginx` | `nginx:1.27-alpine` (리버스 프록시) | `128m` | `7.1 MiB` | `9.121 MiB` (7.13%) | `10.2 MiB` (8.0%) | 0.2 GB |
+| 합계 / OS + Docker + 캐시 | Ubuntu 24.04 LTS + Docker | `6.75 GiB` (컨테이너 합) | 전체 `4.0 / 15 GiB` | 컨테이너 합 약 `3.04 GiB` (여유 충분) | — | 15 ~ 25 GB |
 
 ### 최소 사양 vs 권장 사양
 | 구분 | CPU | RAM | 디스크 | 비고 |
