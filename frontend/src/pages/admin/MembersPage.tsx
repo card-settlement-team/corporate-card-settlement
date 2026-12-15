@@ -78,7 +78,7 @@ export function MembersPage() {
   const unlock = useMutation({
     mutationFn: (m: MemberAdminItem) => unlockMember(m.memberId),
     onSuccess: (_, m) => {
-      message.success(`${m.name}님의 잠금을 풀었어요. 이제 다시 로그인할 수 있어요.`)
+      message.success(`${m.name}님의 잠금이 해제되었습니다.`)
       queryClient.invalidateQueries({ queryKey: adminKeys.all })
     },
     onError: (err) => {
@@ -104,7 +104,7 @@ export function MembersPage() {
                   잠김
                 </Tag>
               ) : m.loginFailCount ? (
-                <Tooltip title="연속 로그인 실패 횟수. 5회가 되면 잠겨요.">
+                <Tooltip title="연속 로그인 실패 횟수 (5회 시 잠금)">
                   <Tag color="warning">실패 {m.loginFailCount}회</Tag>
                 </Tooltip>
               ) : null}
@@ -140,7 +140,7 @@ export function MembersPage() {
         <Flex gap={4} wrap>
           {roles.map((r) =>
             r === 'APPROVER' ? (
-              <Tooltip key={r} title="부서장이라 자동으로 붙은 권한이에요. 부서장을 바꾸면 따라 바뀌어요.">
+              <Tooltip key={r} title="부서장 지정에 따라 자동 부여되는 권한입니다.">
                 <Tag color={ROLE_COLOR[r]}>{ROLE_LABEL[r]} · 자동</Tag>
               </Tooltip>
             ) : (
@@ -161,8 +161,8 @@ export function MembersPage() {
         <Flex gap={6} justify="flex-end">
           {m.locked && (
             <Popconfirm
-              title={`${m.name}님의 잠금을 풀까요?`}
-              description="본인 확인을 마쳤는지 먼저 확인해 주세요. 실패 횟수도 0으로 돌아가요."
+              title={`${m.name}님의 잠금을 해제하시겠습니까?`}
+              description="본인 확인 후 해제해 주세요. 실패 횟수는 0으로 초기화됩니다."
               okText="잠금 해제"
               cancelText="취소"
               onConfirm={() => unlock.mutate(m)}
@@ -172,7 +172,7 @@ export function MembersPage() {
               </Button>
             </Popconfirm>
           )}
-          <Tooltip title={m.memberId === myId ? '본인 권한은 바꿀 수 없어요' : undefined}>
+          <Tooltip title={m.memberId === myId ? '본인 권한은 변경할 수 없습니다' : undefined}>
             <Button size="small" icon={<EditOutlined />} disabled={m.memberId === myId} onClick={() => setRoleTarget(m)}>
               권한 변경
             </Button>
@@ -184,14 +184,14 @@ export function MembersPage() {
 
   return (
     <>
-      <PageHeader title="사용자·권한" description="부서장을 지정하면 결재자가 정해지고, 재무·관리자 권한은 여기서 줘요." />
+      <PageHeader title="사용자·권한" description="부서장 지정과 재무·관리자 권한을 관리합니다." />
       <Alert
         type="info"
         showIcon
         icon={<InfoCircleOutlined />}
         style={{ marginBottom: 16 }}
-        title="권한을 바꾸면 서버는 바로 반영하고, 메뉴는 그 사람이 다시 로그인하면 바뀌어요."
-        description="결재자는 따로 주는 권한이 아니에요. 부서장이면 자동으로 결재자가 되고, 결의는 작성자 부서의 부서장에게 가요."
+        title="권한 변경은 즉시 적용되며, 메뉴는 다시 로그인하면 반영됩니다."
+        description="결재자는 부서장에게 자동 부여됩니다."
       />
       {lockedCount > 0 && (
         <Alert
@@ -199,8 +199,8 @@ export function MembersPage() {
           showIcon
           icon={<LockOutlined />}
           style={{ marginBottom: 16 }}
-          title={`로그인 5회 실패로 잠긴 계정이 ${lockedCount}명 있어요.`}
-          description="본인에게 확인한 뒤 [잠금 해제]를 눌러 주세요. 잠금과 해제는 감사 이력에 남아요."
+          title={`로그인 5회 실패로 잠긴 계정: ${lockedCount}명`}
+          description="본인 확인 후 [잠금 해제]를 눌러 주세요."
         />
       )}
 
@@ -239,7 +239,7 @@ export function MembersPage() {
                             <CrownFilled style={{ color: colors.violet }} /> {manager.name} {manager.position}
                           </span>
                         ) : (
-                          <span style={{ color: colors.danger }}>부서장 없음 · 결의를 상신할 수 없어요</span>
+                          <span style={{ color: colors.danger }}>부서장 없음 · 결의 상신 불가</span>
                         )
                       }
                       action={
@@ -274,7 +274,7 @@ export function MembersPage() {
                 scroll={{ x: 720 }}
                 rowClassName={(m) => (m.locked ? 'row-mismatch' : '')}
                 pagination={{ pageSize: 20, hideOnSinglePage: true, showSizeChanger: false }}
-                locale={{ emptyText: <Empty description="사용자가 없어요" /> }}
+                locale={{ emptyText: <Empty description="사용자가 없습니다" /> }}
               />
             )}
           </Card>
@@ -453,11 +453,11 @@ function AuditCard({ members, deptName }: { members: MemberAdminItem[]; deptName
             hideOnSinglePage: true,
             showSizeChanger: false,
           }}
-          locale={{ emptyText: <Empty description="남은 이력이 없어요" /> }}
+          locale={{ emptyText: <Empty description="이력이 없습니다" /> }}
         />
       )}
       <Typography.Paragraph type="secondary" style={{ fontSize: 12, margin: '12px 20px' }}>
-        감사 이력은 고치거나 지울 수 없는 기록이에요(앱 계정은 조회·추가만). 비밀번호는 어디에도 남기지 않아요.
+        감사 이력은 수정·삭제할 수 없습니다. 비밀번호는 기록하지 않습니다.
       </Typography.Paragraph>
     </Card>
   )
@@ -474,7 +474,7 @@ function RoleModal({ member, onClose }: { member: MemberAdminItem; onClose: () =
   const save = useMutation({
     mutationFn: () => updateMemberRoles(member.memberId, roles),
     onSuccess: () => {
-      message.success(`${member.name}님의 권한을 바꿨어요. 메뉴는 다시 로그인하면 바뀌어요.`)
+      message.success(`${member.name}님의 권한이 변경되었습니다.`)
       queryClient.invalidateQueries({ queryKey: adminKeys.all })
       onClose()
     },
@@ -509,8 +509,8 @@ function RoleModal({ member, onClose }: { member: MemberAdminItem; onClose: () =
           </Checkbox>
         ))}
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          <CrownFilled style={{ color: colors.violet }} /> 결재자는 여기서 주지 않아요.
-          {member.manager ? ' 이 사람은 부서장이라 결재자예요.' : ' 부서장으로 지정하면 결재자가 돼요.'}
+          <CrownFilled style={{ color: colors.violet }} /> 결재자는 부서장 지정으로 부여됩니다.
+          {member.manager ? ' (현재 부서장)' : ''}
         </Typography.Text>
       </Flex>
       {fieldError && <Alert type="error" showIcon title={fieldError} />}
@@ -540,7 +540,7 @@ function ManagerModal({
     mutationFn: () => setDepartmentManager(departmentCode, memberId!),
     onSuccess: () => {
       const name = candidates.find((m) => m.memberId === memberId)?.name
-      message.success(`${departmentName} 부서장을 ${name}님으로 지정했어요. 이제 이 부서 결의는 ${name}님에게 가요.`)
+      message.success(`${departmentName} 부서장이 ${name}님으로 지정되었습니다.`)
       queryClient.invalidateQueries({ queryKey: adminKeys.all })
       // 결의 작성 화면의 예상 결재자도 바뀐다
       queryClient.invalidateQueries({ queryKey: claimKeys.approverPreview })
@@ -560,10 +560,10 @@ function ManagerModal({
       onCancel={onClose}
     >
       <Typography.Paragraph type="secondary">
-        부서장은 이 부서 결의의 결재자가 돼요. 이미 상신된 결의의 결재자는 바뀌지 않아요(상신 때 정해짐).
+        이미 상신된 결의의 결재자는 변경되지 않습니다.
       </Typography.Paragraph>
       {candidates.length === 0 ? (
-        <Empty description="이 부서에 소속된 사용자가 없어요" />
+        <Empty description="소속 사용자가 없습니다" />
       ) : (
         <Select
           style={{ width: '100%' }}

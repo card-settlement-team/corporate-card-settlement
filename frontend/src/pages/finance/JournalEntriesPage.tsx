@@ -75,7 +75,7 @@ export function JournalEntriesPage() {
     <>
       <PageHeader
         title="전표 조회"
-        description="결의를 승인하면 만들어진 전표예요. 원 전표는 고치지 않고, 카드 취소는 반대 분개로 남겨요."
+        description="결의 승인으로 생성된 전표입니다. 카드 취소는 반대 분개로 처리됩니다."
         extra={
           <DatePicker
             picker="month"
@@ -107,7 +107,7 @@ export function JournalEntriesPage() {
             ]}
           />
           <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-            {formatMonth(month)} 귀속 {list.data ? `${list.data.totalCount.toLocaleString('ko-KR')}건` : ''} · 귀속월은 카드 거래일의 달이에요(그 달이 확정됐으면 다음 열린 달)
+            {formatMonth(month)} 귀속 {list.data ? `${list.data.totalCount.toLocaleString('ko-KR')}건` : ''} · 귀속월: 카드 거래월(확정된 월이면 다음 미확정 월)
           </Typography.Text>
         </Flex>
         {list.isError ? (
@@ -131,7 +131,7 @@ export function JournalEntriesPage() {
               showSizeChanger: false,
               showTotal: (t) => `${t.toLocaleString('ko-KR')}건`,
             }}
-            locale={{ emptyText: <Empty description={`${formatMonth(month)} 귀속 전표가 없어요`} /> }}
+            locale={{ emptyText: <Empty description={`${formatMonth(month)} 귀속 전표가 없습니다`} /> }}
           />
         )}
       </Card>
@@ -198,7 +198,7 @@ function EntryDrawer({ id, onClose, onOpen }: { id: number | null; onClose: () =
               type="info"
               showIcon
               icon={<LinkOutlined />}
-              title="카드 취소로 만든 반대 분개예요. 원 전표는 그대로 두고 차변·대변을 바꿔 새로 남겼어요."
+              title="카드 취소로 생성된 반대 분개입니다."
               action={
                 <Button size="small" onClick={() => onOpen(e.originalEntryId!)}>
                   원 전표 보기
@@ -212,7 +212,7 @@ function EntryDrawer({ id, onClose, onOpen }: { id: number | null; onClose: () =
               type="warning"
               showIcon
               icon={<LinkOutlined />}
-              title={`이 전표에는 카드 취소로 만든 반대 분개가 ${e.reversalEntryIds.length}건 있어요.`}
+              title={`카드 취소로 생성된 반대 분개 ${e.reversalEntryIds.length}건`}
               action={
                 <Flex gap={6}>
                   {e.reversalEntryIds.map((rid, i) => (
@@ -259,7 +259,7 @@ function EntryDrawer({ id, onClose, onOpen }: { id: number | null; onClose: () =
             )}
           />
           <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: 12 }}>
-            전표·분개는 고칠 수 없는 기록이에요(앱 계정은 조회·추가만). 부가세가 0원인 거래는 부가세 줄을 만들지 않아요.
+            전표·분개는 수정할 수 없습니다. 부가세 0원 거래는 부가세 줄이 없습니다.
           </Typography.Paragraph>
         </>
       ) : null}

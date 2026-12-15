@@ -30,7 +30,7 @@ import {
 } from 'antd'
 import type { FormInstance, TableProps } from 'antd'
 import dayjs, { type Dayjs } from 'dayjs'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { getMyCardTransactions, cardKeys } from '../../api/cards'
 import { claimKeys, createClaim, getApproverPreview, getClaim, submitClaim, updateClaim } from '../../api/claims'
@@ -97,7 +97,7 @@ export function ClaimEditPage() {
 }
 
 export function ClaimCreatePage({ editClaimId }: { editClaimId?: number } = {}) {
-  const { message } = App.useApp()
+  const { message, modal } = App.useApp()
   const session = useSession()
   const navigate = useNavigate()
   const location = useLocation()
@@ -106,7 +106,7 @@ export function ClaimCreatePage({ editClaimId }: { editClaimId?: number } = {}) 
   const prefill = (location.state as { prefill?: ClaimPrefill } | null)?.prefill
   const isEdit = editClaimId !== undefined
 
-  const [month, setMonth] = useState<Dayjs>(() => (prefill ? dayjs(`${prefill.month}-01`) : dayjs().startOf('month')))
+  const [month, setMonth] = useState<Dayjs>(() => (prefill ? dayjs(`${prefill.month}-01`) : dayjs().subtract(1, 'month').startOf('month')))
   const [selected, setSelected] = useState<CardTransaction[]>([])
   const [claimId, setClaimId] = useState<number | null>(editClaimId ?? null)
   // 수정 모드에서 사용자가 월을 직접 바꿨는지(안 바꿨으면 결의의 달을 보여 준다)
@@ -271,7 +271,7 @@ export function ClaimCreatePage({ editClaimId }: { editClaimId?: number } = {}) 
     try {
       const res = await saveDraft(form.getFieldsValue(true))
       setSavedAt(res.updatedAt)
-      message.success('임시 저장했어요.')
+      message.success('임시 저장되었습니다.')
       queryClient.invalidateQueries({ queryKey: homeKeys.summary })
     } catch (err) {
       showServerError(err)
@@ -297,11 +297,36 @@ export function ClaimCreatePage({ editClaimId }: { editClaimId?: number } = {}) 
     return true
   }
 
-  const handleSubmit = async () => {
+  /** 상신 전 확인창: 결재자와 금액을 한 번 더 보여 준다 */
+  const handleSubmit = () => {
     setActionError(null)
     const values = form.getFieldsValue(true) as FormValues
     if (!validateForSubmit(values)) return
     if (rateSum !== 100) return
+    const row = (label: string, value: ReactNode) => (
+      <Flex justify="space-between" style={{ padding: '4px 0' }}>
+        <Typography.Text type="secondary">{label}</Typography.Text>
+        <span>{value}</span>
+      </Flex>
+    )
+    modal.confirm({
+      title: '결의를 상신하시겠습니까?',
+      icon: <SendOutlined style={{ color: colors.primary }} />,
+      content: (
+        <div style={{ marginTop: 8 }}>
+          {row('결재자', approverInfo ? `${approverInfo.name}${approverInfo.position ? ` ${approverInfo.position}` : ''}` : '-')}
+          {row('대상 월', formatMonth(effectiveMonth.format('YYYY-MM')))}
+          {row('내역', `${selected.length}건`)}
+          {row('합계', <Money value={totalAmount} strong />)}
+        </div>
+      ),
+      okText: '상신',
+      cancelText: '취소',
+      onOk: () => doSubmit(values),
+    })
+  }
+
+  const doSubmit = async (values: FormValues) => {
     setBusy('submit')
     try {
       const draft = await saveDraft(values)
@@ -347,10 +372,10 @@ export function ClaimCreatePage({ editClaimId }: { editClaimId?: number } = {}) 
         <Card className="surface-card">
           <Result
             status="success"
-            title="결의를 상신했어요"
+            title="결의가 상신되었습니다."
             subTitle={
               <>
-                {submitted.approver?.name ?? '결재자'}님의 결재함으로 보냈어요. 결의 번호 {submitted.claimId} ·{' '}
+                결재자 {submitted.approver?.name ?? '-'} · 결의 번호 {submitted.claimId} ·{' '}
                 <Money value={submitted.totalAmount} />
               </>
             }
@@ -381,10 +406,10 @@ export function ClaimCreatePage({ editClaimId }: { editClaimId?: number } = {}) 
           <Card className="surface-card">
             <Result
               status="info"
-              title="이 결의는 고칠 수 없어요"
+              title="수정할 수 없는 결의입니다"
               subTitle={
                 <>
-                  <StatusTag codes={CLAIM_STATUS} value={editClaim?.claimStatus} /> 상신했거나 승인된 결의는 수정할 수 없어요.
+                  <StatusTag codes={CLAIM_STATUS} value={editClaim?.claimStatus} /> 결재 중이거나 승인된 결의는 수정할 수 없습니다.
                 </>
               }
               extra={<Button onClick={() => navigate('/my/claims')}>내 결의 현황</Button>}
@@ -415,7 +440,7 @@ export function ClaimCreatePage({ editClaimId }: { editClaimId?: number } = {}) 
             {v}
           </span>
           {row.canceled && (
-            <Tooltip title="취소된 내역은 결의에 담을 수 없어요.">
+            <Tooltip title="취소된 내역은 결의에 담을 수 없습니다.">
               <Tag color="volcano" style={{ marginInlineEnd: 0 }}>
                 취소됨
               </Tag>
@@ -449,8 +474,8 @@ export function ClaimCreatePage({ editClaimId }: { editClaimId?: number } = {}) 
         title={isEdit ? `결의 ${editClaimId} 수정` : '지출결의 작성'}
         description={
           isEdit
-            ? '고친 뒤 다시 상신하면 같은 결의 번호로 결재자에게 올라가요.'
-            : '카드 내역을 고르고 용도만 적으면 결재자에게 바로 올라가요.'
+            ? '수정 후 같은 결의 번호로 다시 상신합니다.'
+            : '카드 내역을 선택하고 용도를 입력해 상신합니다.'
         }
         extra={
           claimId ? (
@@ -466,7 +491,7 @@ export function ClaimCreatePage({ editClaimId }: { editClaimId?: number } = {}) 
           type="error"
           showIcon
           style={{ marginBottom: 16 }}
-          title="반려된 결의예요. 사유를 확인하고 고쳐 주세요."
+          title="반려된 결의입니다. 사유를 확인하고 수정해 주세요."
           description={editClaim.lastRejectReason}
         />
       )}
@@ -501,8 +526,7 @@ export function ClaimCreatePage({ editClaimId }: { editClaimId?: number } = {}) 
               styles={{ body: { padding: 0 } }}
             >
               <Typography.Text type="secondary" style={{ display: 'block', padding: '12px 20px 0', fontSize: 13 }}>
-                <InfoCircleOutlined /> 한 결의에는 같은 달 내역만 담을 수 있어요. 결의에 아직 담지 않은 {formatMonth(effectiveMonth.format('YYYY-MM'))}{' '}
-                승인 내역이에요.
+                <InfoCircleOutlined /> {formatMonth(effectiveMonth.format('YYYY-MM'))} 미결의 승인 내역 (한 결의에는 같은 월 내역만 담을 수 있습니다)
               </Typography.Text>
               {transactions.isError ? (
                 <div style={{ padding: 20 }}>
@@ -518,7 +542,7 @@ export function ClaimCreatePage({ editClaimId }: { editClaimId?: number } = {}) 
                   pagination={false}
                   scroll={{ y: 360 }}
                   style={{ marginTop: 8 }}
-                  locale={{ emptyText: <Empty description="결의에 담을 카드 내역이 없어요" /> }}
+                  locale={{ emptyText: <Empty description="결의할 카드 내역이 없습니다" /> }}
                   rowSelection={{
                     selectedRowKeys: selected.map((t) => t.cardTransactionId),
                     onChange: (_keys, rowsSelected) => setSelected(rowsSelected),
@@ -546,7 +570,7 @@ export function ClaimCreatePage({ editClaimId }: { editClaimId?: number } = {}) 
               style={{ marginTop: 20 }}
               extra={
                 selected.length > 1 ? (
-                  <Tooltip title="첫 번째 내역의 계정과목·용도를 비어 있는 나머지 내역에 채워요">
+                  <Tooltip title="첫 내역의 계정과목·용도를 빈 내역에 채웁니다">
                     <Button size="small" onClick={copyFirstToRest} disabled={!items[0]?.purpose && !items[0]?.accountCode}>
                       첫 내역 내용을 모두에 적용
                     </Button>
@@ -555,7 +579,7 @@ export function ClaimCreatePage({ editClaimId }: { editClaimId?: number } = {}) 
               }
             >
               {selected.length === 0 ? (
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="위에서 카드 내역을 골라 주세요" />
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="카드 내역을 선택해 주세요" />
               ) : (
                 <Form.List name="items">
                   {(fields) => (
@@ -627,13 +651,13 @@ export function ClaimCreatePage({ editClaimId }: { editClaimId?: number } = {}) 
               style={{ marginTop: 20 }}
             >
               {selected.length === 0 ? (
-                <Typography.Text type="secondary">카드 내역을 고르면 카드 소속 부서 100%로 채워져요.</Typography.Text>
+                <Typography.Text type="secondary">카드 내역을 선택하면 카드 소속 부서 100%로 지정됩니다.</Typography.Text>
               ) : (
                 <Form.List name="allocations">
                   {(fields, { add, remove }) => (
                     <>
                       <Typography.Paragraph type="secondary" style={{ fontSize: 13 }}>
-                        여러 부서가 함께 쓴 비용이면 비율을 나눠 주세요. 원 단위 끝전은 마감 때 서버가 계산해요.
+                        여러 부서 공동 비용은 비율을 나눠 주세요. 끝전은 마감 시 확정됩니다.
                       </Typography.Paragraph>
                       {fields.map((field) => (
                         <Row key={field.key} gutter={12} align="top">
@@ -667,7 +691,7 @@ export function ClaimCreatePage({ editClaimId }: { editClaimId?: number } = {}) 
                           strong
                           style={{ color: rateSum === 100 ? colors.success : colors.danger }}
                         >
-                          합계 {rateSum}% {rateSum === 100 ? '' : '· 100%가 되어야 해요'}
+                          합계 {rateSum}% {rateSum === 100 ? '' : '· 100% 필요'}
                         </Typography.Text>
                       </Flex>
                     </>
@@ -698,8 +722,8 @@ export function ClaimCreatePage({ editClaimId }: { editClaimId?: number } = {}) 
                     <Alert
                       type="warning"
                       showIcon
-                      title="결재할 부서장이 없어요"
-                      description="관리자에게 부서장 지정을 요청해 주세요. 임시 저장은 할 수 있어요."
+                      title="결재할 부서장이 없습니다"
+                      description="관리자에게 부서장 지정을 요청해 주세요. 임시 저장은 가능합니다."
                     />
                   )}
                 </div>
@@ -727,7 +751,7 @@ export function ClaimCreatePage({ editClaimId }: { editClaimId?: number } = {}) 
                 {actionError ? <ErrorAlert error={actionError} style={{ marginTop: 16 }} /> : null}
                 {actionError instanceof ApiError && actionError.isNoResponse && (
                   <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: 8 }}>
-                    같은 요청으로 다시 시도해도 두 번 처리되지 않아요.
+                    다시 시도해도 중복 처리되지 않습니다.
                   </Typography.Paragraph>
                 )}
 
@@ -735,11 +759,11 @@ export function ClaimCreatePage({ editClaimId }: { editClaimId?: number } = {}) 
                   <Tooltip
                     title={
                       selected.length === 0
-                        ? '카드 내역을 골라 주세요'
+                        ? '카드 내역을 선택해 주세요'
                         : rateSum !== 100
                           ? '배부 비율 합계를 100%로 맞춰 주세요'
                           : noApprover
-                            ? '결재할 부서장이 없어요'
+                            ? '결재할 부서장이 없습니다'
                             : undefined
                     }
                   >

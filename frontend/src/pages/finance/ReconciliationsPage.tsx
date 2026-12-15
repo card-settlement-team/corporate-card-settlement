@@ -38,7 +38,7 @@ export function ReconciliationsPage() {
 
   return (
     <>
-      <PageHeader title="대사 결과" description="우리 기록을 카드사·은행 기록과 맞춰 보고, 다른 곳을 찾아요." />
+      <PageHeader title="대사 결과" description="카드사 청구·은행 이체 기록과 대조한 결과입니다." />
       <Segmented<Tab>
         value={tab}
         onChange={setTab}
@@ -196,7 +196,7 @@ function CardBillRecon() {
           <Card className="surface-card">
             <Empty
               image={<CalendarOutlined style={{ fontSize: 40, color: '#d1d5db' }} />}
-              description={`${formatMonth(month)}은 아직 청구 대사를 하지 않았어요. 월 마감을 실행하면 청구 대사도 함께 돌아요.`}
+              description={`${formatMonth(month)} 청구 대사 결과가 없습니다. 월 마감 실행 시 함께 진행됩니다.`}
             >
               <Button type="primary" onClick={() => navigate('/finance/closings')}>
                 월 마감으로
@@ -214,7 +214,7 @@ function CardBillRecon() {
               showIcon
               icon={<CheckCircleFilled />}
               style={{ marginBottom: 16 }}
-              title={`${formatMonth(month)} ${recon.data.runNo}회차: 모든 카드사의 청구액이 우리 전표와 같아요.`}
+              title={`${formatMonth(month)} ${recon.data.runNo}회차: 모든 카드사 청구액 일치`}
             />
           ) : (
             <Alert
@@ -222,7 +222,7 @@ function CardBillRecon() {
               showIcon
               icon={<WarningFilled />}
               style={{ marginBottom: 16 }}
-              title={`${recon.data.mismatchCount}개 카드사의 청구액이 우리 전표와 달라요.`}
+              title={`${recon.data.mismatchCount}개 카드사 청구액 불일치`}
               description="아래 원인 거래를 확인하고 고친 뒤 월 마감을 다시 실행해 주세요."
               action={<Button onClick={() => navigate('/finance/closings')}>월 마감으로</Button>}
             />
@@ -245,7 +245,7 @@ function CardBillRecon() {
               styles={{ body: { padding: 0 } }}
             >
               <Typography.Paragraph type="secondary" style={{ padding: '12px 20px 0', margin: 0, fontSize: 13 }}>
-                불일치한 카드사만 카드사 청구 명세와 건별로 맞춰 본 결과예요.
+                불일치 카드사의 건별 대조 결과입니다.
               </Typography.Paragraph>
               <Table<ReconItem>
                 rowKey={(r) => `${r.cardCompanyCode}-${r.approvalNo}-${r.transactionType}`}
@@ -280,12 +280,12 @@ function BankTransferRecon() {
     onSuccess: (res) => {
       // 이체도 은행 내역도 없는 날은 서버가 저장하지 않고 runNo 0으로 답한다(DEC-35). 빈 화면 그대로 둔다
       if (res.runNo === 0) {
-        message.info('이 날은 이체도 은행 내역도 없어서 대사할 것이 없어요.')
+        message.info('해당 일자에 대사할 이체가 없습니다.')
         return
       }
       queryClient.setQueryData(reconKeys.bank(date), res)
       queryClient.invalidateQueries({ queryKey: homeKeys.summary })
-      message.success(`${res.runNo}회차 이체 대사를 마쳤어요. 일치 ${res.matchCount}건, 불일치 ${res.mismatchCount}건`)
+      message.success(`${res.runNo}회차 이체 대사가 완료되었습니다. 일치 ${res.matchCount}건, 불일치 ${res.mismatchCount}건`)
     },
     onError: (err) => message.error(errorMessage(err)),
   })
@@ -333,7 +333,7 @@ function BankTransferRecon() {
             {recon.data ? '다시 대사' : '이체 대사 실행'}
           </Button>
           <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-            매일 아침 자동으로도 돌아요. 시연에서는 바로 실행해요.
+            매일 09:00 자동 실행
           </Typography.Text>
           {recon.data && (
             <Typography.Text type="secondary" style={{ marginLeft: 'auto', fontSize: 13 }}>
@@ -348,14 +348,14 @@ function BankTransferRecon() {
       ) : recon.isError ? (
         isReconNotFound(recon.error) ? (
           <Card className="surface-card">
-            <Empty description={`${date}의 이체 대사 결과가 없어요. [이체 대사 실행]을 누르면 은행 기록과 맞춰 봐요.`} />
+            <Empty description={`${date} 이체 대사 결과가 없습니다.`} />
           </Card>
         ) : (
           <ErrorAlert error={recon.error} />
         )
       ) : recon.data.items.length === 0 ? (
         <Card className="surface-card">
-          <Empty description={`${date}에 우리가 보낸 이체가 없어요.`} />
+          <Empty description={`${date} 이체 내역이 없습니다.`} />
         </Card>
       ) : (
         <>
@@ -364,8 +364,8 @@ function BankTransferRecon() {
               type="warning"
               showIcon
               style={{ marginBottom: 16 }}
-              title="은행은 처리했는데 우리 기록은 아직 확정되지 않은 이체가 있어요."
-              description="대사 결과는 기록만 하고 이체 상태를 바꾸지 않아요. 카드 대금 이체 화면에서 [다시 조회]로 확정해 주세요."
+              title="은행 처리 완료, 당사 미확정 이체가 있습니다."
+              description="카드 대금 이체 화면에서 [다시 조회]로 확정해 주세요."
               action={<Button onClick={() => navigate('/finance/transfers')}>카드 대금 이체</Button>}
             />
           )}

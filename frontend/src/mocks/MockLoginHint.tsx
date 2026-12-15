@@ -29,7 +29,7 @@ export default function MockLoginHint({ onPick }: Props) {
         ))}
       </Flex>
       <Typography.Text type="secondary" style={{ display: 'block', marginTop: 8, fontSize: 12, textAlign: 'center' }}>
-        누르면 아이디와 비밀번호가 채워져요
+        누르면 아이디와 비밀번호가 채워집니다
       </Typography.Text>
     </div>
   )

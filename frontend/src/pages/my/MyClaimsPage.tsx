@@ -58,7 +58,7 @@ export function MyClaimsPage() {
   const remove = useMutation({
     mutationFn: deleteClaim,
     onSuccess: (_, claimId) => {
-      message.success(`결의 ${claimId}번을 삭제했어요. 담았던 카드 내역은 다시 결의할 수 있어요.`)
+      message.success(`결의 ${claimId}번이 삭제되었습니다.`)
       if (openId === claimId) setOpen(null)
       queryClient.invalidateQueries({ queryKey: claimKeys.all })
       queryClient.invalidateQueries({ queryKey: cardKeys.all })
@@ -100,8 +100,8 @@ export function MyClaimsPage() {
       )}
       {r.deletable && (
         <Popconfirm
-          title={`결의 ${r.claimId}번을 삭제할까요?`}
-          description="담았던 카드 내역은 다시 결의할 수 있어요."
+          title={`결의 ${r.claimId}번을 삭제하시겠습니까?`}
+          description="담았던 카드 내역은 다시 결의할 수 있습니다."
           okText="삭제"
           okButtonProps={{ danger: true }}
           cancelText="취소"
@@ -137,7 +137,7 @@ export function MyClaimsPage() {
     { title: '결재자', dataIndex: 'approverName', width: 100, render: (v: string | null) => v ?? <Typography.Text type="secondary">상신 전</Typography.Text> },
     {
       title: (
-        <Tooltip title={isFinance ? '누르면 전표 상세로 가요' : '전표 상세는 재무 권한만 볼 수 있어요'}>전표</Tooltip>
+        <Tooltip title={isFinance ? '전표 상세 보기' : '전표 상세는 재무 권한만 조회할 수 있습니다'}>전표</Tooltip>
       ),
       key: 'entry',
       width: 170,
@@ -151,7 +151,7 @@ export function MyClaimsPage() {
     <>
       <PageHeader
         title="내 결의 현황"
-        description="작성 중 → 결재 중 → 승인·반려. 반려된 결의는 고쳐서 같은 번호로 다시 올려요."
+        description="반려된 결의는 수정 후 같은 번호로 다시 상신합니다."
         extra={
           <Button type="primary" icon={<FileAddOutlined />} onClick={() => navigate('/my/claims/new')}>
             지출결의 작성
@@ -192,7 +192,7 @@ export function MyClaimsPage() {
             }}
             locale={{
               emptyText: (
-                <Empty description={filter === 'ALL' ? '아직 올린 결의가 없어요' : '해당하는 결의가 없어요'}>
+                <Empty description={filter === 'ALL' ? '상신한 결의가 없습니다' : '해당하는 결의가 없습니다'}>
                   {filter === 'ALL' && (
                     <Button type="primary" onClick={() => navigate('/my/claims/new')}>
                       첫 결의 작성

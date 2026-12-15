@@ -50,6 +50,7 @@ import {
   type SimModeRequest,
   type SimServer,
 } from '../../api/sim'
+import { ApiError } from '../../api/client'
 import { colors } from '../../app/theme'
 import { ErrorAlert } from '../../components/ErrorAlert'
 import { Money } from '../../components/Money'
@@ -81,7 +82,7 @@ const SCENES: { key: string; label: string; description: string; icon: ReactNode
   {
     key: 'bank-no-response',
     label: '은행 무응답',
-    description: '이체가 처리 중 → 재조회로 완료. 두 번 나가지 않아요.',
+    description: '처리 중 → 재조회로 완료, 출금 1회',
     icon: <StopOutlined />,
     server: 'bank',
     body: { mode: 'NO_RESPONSE' },
@@ -89,7 +90,7 @@ const SCENES: { key: string; label: string; description: string; icon: ReactNode
   {
     key: 'card-duplicate',
     label: '카드사 중복 전달',
-    description: '같은 내역을 두 번 보내도 화면에는 한 건만 보여요.',
+    description: '같은 내역을 두 번 보내도 1건만 저장',
     icon: <CopyOutlined />,
     server: 'card',
     body: { mode: 'DUPLICATE' },
@@ -97,7 +98,7 @@ const SCENES: { key: string; label: string; description: string; icon: ReactNode
   {
     key: 'card-wrong-bill',
     label: '청구액 틀리게',
-    description: '모의카드사 A 청구액 +1,000원 → 마감 대사가 불일치를 잡아요.',
+    description: '모의카드사 A 청구액 +1,000원 → 마감 대사 불일치',
     icon: <ExperimentOutlined />,
     server: 'card',
     body: { mode: 'WRONG_BILL', cardCompanyCode: 'C01', diffAmount: 1000 },
@@ -105,7 +106,7 @@ const SCENES: { key: string; label: string; description: string; icon: ReactNode
   {
     key: 'bank-record-diff',
     label: '은행 기록 어긋나게',
-    description: '은행 일자별 내역 금액을 1원 바꿔 이체 대사가 불일치를 잡아요.',
+    description: '은행 일자별 내역 1원 변경 → 이체 대사 불일치',
     icon: <ApiOutlined />,
     server: 'bank',
     body: { mode: 'BANK_RECORD_DIFF' },
@@ -124,9 +125,10 @@ export function SimulatorPage() {
     queries: servers.map((s) => ({
       queryKey: simKeys.mode(s),
       queryFn: () => getSimMode(s),
-      // 모의 ERP 컨테이너를 안 띄웠으면(로컬에서 빼고 띄운 경우 등) 502가 온다. 꺼져 있으면 다시 묻지 않는다.
-      retry: s === 'erp' ? false : undefined,
-      refetchInterval: (q: { state: { status: string } }) => (s === 'erp' && q.state.status === 'error' ? false : POLL_FAST_MS),
+      // 401(배포 서버 기본 인증 전)이면 다시 묻지 않는다. 모의 ERP를 안 띄운 경우(502)도 멈춘다.
+      retry: (count: number, err: unknown) => !isAuthError(err) && s !== 'erp' && count < 3,
+      refetchInterval: (q: { state: { status: string; error: unknown } }) =>
+        isAuthError(q.state.error) || (s === 'erp' && q.state.status === 'error') ? false : POLL_FAST_MS,
     })),
   })
 
@@ -136,7 +138,7 @@ export function SimulatorPage() {
       queryClient.setQueryData(simKeys.mode(server), res)
       const label = SIM_MODES[server].find((m) => m.mode === res.mode)?.label ?? res.mode
       addLog(`${SERVER_META[server].title} → ${label}`, res.mode === 'NORMAL' ? 'success' : 'warning')
-      message.success(`${SERVER_META[server].title}를 '${label}'(으)로 바꿨어요.`)
+      message.success(`${SERVER_META[server].title} 모드: '${label}'`)
     },
     onError: (err, { server }) => {
       addLog(`${SERVER_META[server].title} 모드 변경 실패: ${errorMessage(err)}`, 'error')
@@ -154,7 +156,7 @@ export function SimulatorPage() {
     <>
       <PageHeader
         title="외부 시스템 제어판"
-        description="모의 카드사·은행·ERP의 동작을 바꿔 장애를 일부러 만들고, 시연용 카드 사용을 발생시켜요."
+        description="모의 카드사·은행·ERP 모드 전환과 시연용 카드 사용 발생"
         extra={
           <Button icon={<RollbackOutlined />} onClick={resetAll} disabled={abnormal === 0} loading={changeMode.isPending}>
             모두 정상으로
@@ -165,8 +167,8 @@ export function SimulatorPage() {
         type="warning"
         showIcon
         style={{ marginBottom: 16 }}
-        title="시연·테스트 전용 화면이에요."
-        description="실제 기관에는 없는 기능이에요. 배포 서버에서는 기본 인증(아이디·비밀번호)을 거쳐야 열려요."
+        title="시연·테스트 전용 화면입니다."
+        description="실제 기관에는 없는 기능입니다. 배포 서버는 기본 인증 후 접근할 수 있습니다."
       />
 
       {/* 발표 장면 바로가기 */}
@@ -237,7 +239,7 @@ export function SimulatorPage() {
         <Col xs={24} xl={8}>
           <Card className="surface-card" title="이번 시연 기록" style={{ height: '100%' }}>
             {log.length === 0 ? (
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="모드를 바꾸거나 카드 사용을 발생시키면 여기에 남아요." />
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="모드 전환·카드 사용 발생 기록이 표시됩니다." />
             ) : (
               <Flex vertical gap={8} style={{ maxHeight: 420, overflow: 'auto' }}>
                 {log.map((l, idx) => (
@@ -280,7 +282,7 @@ function ErpJournalsCard() {
   const journals = useQuery({
     queryKey: simKeys.erpJournals,
     queryFn: () => getSimErpJournals(),
-    refetchInterval: POLL_FAST_MS,
+    refetchInterval: (q) => (q.state.status === 'error' ? false : POLL_FAST_MS),
     retry: false,
   })
   const items = journals.data ?? []
@@ -323,7 +325,7 @@ function ErpJournalsCard() {
               align: 'right',
               render: (v: number) =>
                 v > 1 ? (
-                  <Tooltip title="같은 전표번호로 여러 번 왔지만 한 번만 저장했어요(멱등)">
+                  <Tooltip title="같은 전표번호 재수신 · 1건만 저장(멱등)">
                     <Tag color="gold">{v}번 받음 · 저장 1건</Tag>
                   </Tooltip>
                 ) : (
@@ -331,7 +333,7 @@ function ErpJournalsCard() {
                 ),
             },
           ]}
-          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="아직 받은 전표가 없어요. 결의를 승인하면 10초 안에 들어와요." /> }}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="수신한 전표가 없습니다." /> }}
         />
       )}
     </Card>
@@ -384,13 +386,10 @@ function ModeCard({
       }
       extra={current ? <Tag color={current === 'NORMAL' ? 'success' : 'orange'}>{currentLabel ?? current}</Tag> : null}
     >
-      {query.isError && server === 'erp' ? (
-        <Alert
-          type="info"
-          showIcon
-          title="모의 ERP에 연결되지 않아요"
-          description="모의 ERP 컨테이너가 꺼져 있어요. 켠 뒤 이 화면을 새로 고치면 돼요. 카드사·은행 시연에는 영향이 없어요."
-        />
+      {query.isError && isAuthError(query.error) ? (
+        <Alert type="warning" showIcon title="인증이 필요합니다" description="제어판 인증(아이디·비밀번호) 후 새로 고침해 주세요." />
+      ) : query.isError && server === 'erp' ? (
+        <Alert type="info" showIcon title="모의 ERP에 연결되지 않습니다" description="모의 ERP 서버가 꺼져 있습니다." />
       ) : query.isError ? (
         <ErrorAlert error={query.error} />
       ) : (
@@ -472,6 +471,11 @@ type WhenMode = 'NOW' | 'LAST_MONTH' | 'CUSTOM'
  * 사용 일시. 월 마감은 지난달까지만 할 수 있어서(이번 달은 409), 마감·이체까지 이어 보이려면 지난달로 만든다.
  * 지난달은 오늘과 같은 날짜(그 달에 없으면 말일)·같은 시각.
  */
+/** 배포 서버 /sim/** 기본 인증 전(401) */
+function isAuthError(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 401
+}
+
 function resolveWhen(mode: WhenMode, custom: Dayjs | null): Dayjs | null {
   const now = dayjs()
   if (mode === 'NOW') return null
@@ -493,13 +497,13 @@ function CardEventPanel({
 }) {
   const { message } = App.useApp()
   const queryClient = useQueryClient()
-  const cards = useQuery({ queryKey: simKeys.cards, queryFn: getSimCards })
+  const cards = useQuery({ queryKey: simKeys.cards, queryFn: getSimCards, retry: (n, err) => !isAuthError(err) && n < 3 })
   const [cardRefNo, setCardRefNo] = useState<string>()
   const [merchantName, setMerchantName] = useState(MERCHANT_PRESETS[0].name)
   const [amount, setAmount] = useState<number | null>(MERCHANT_PRESETS[0].amount)
   const [cancelApprovalNo, setCancelApprovalNo] = useState<string>()
   const [autoCollect, setAutoCollect] = useState(true)
-  const [whenMode, setWhenMode] = useState<WhenMode>('NOW')
+  const [whenMode, setWhenMode] = useState<WhenMode>('LAST_MONTH')
   const [customWhen, setCustomWhen] = useState<Dayjs | null>(() => dayjs().subtract(1, 'month').hour(12).minute(0).second(0))
   const when = resolveWhen(whenMode, customWhen)
   const [lastCollect, setLastCollect] = useState<CollectResult | null>(null)
@@ -509,6 +513,7 @@ function CardEventPanel({
     queryKey: simKeys.approvals(selectedCard),
     queryFn: () => getSimRecentApprovals(selectedCard, 10),
     enabled: !!selectedCard,
+    retry: (n, err) => !isAuthError(err) && n < 3,
   })
 
   const collect = useMutation({
@@ -538,7 +543,7 @@ function CardEventPanel({
       queryClient.invalidateQueries({ queryKey: ['sim', 'approvals'] })
       setCancelApprovalNo(undefined)
       if (autoCollect) collect.mutate()
-      else message.success('모의 카드사에 내역을 만들었어요. [즉시 수신]을 누르면 우리 쪽으로 들어와요.')
+      else message.success('모의 카드사에 내역이 생성되었습니다. [즉시 수신]으로 가져올 수 있습니다.')
     },
     onError: (err) => {
       onLog(`발생 실패: ${errorMessage(err)}`, 'error')
@@ -564,12 +569,14 @@ function CardEventPanel({
         </Space>
       }
     >
-      {cards.isError ? (
+      {cards.isError && isAuthError(cards.error) ? (
+        <Alert type="warning" showIcon title="인증이 필요합니다" description="제어판 인증(아이디·비밀번호) 후 새로 고침해 주세요." />
+      ) : cards.isError ? (
         <ErrorAlert error={cards.error} />
       ) : (
         <>
           <Typography.Paragraph type="secondary" style={{ fontSize: 13 }}>
-            직원이 카드를 쓴 것처럼 모의 카드사에 내역을 만들어요. 우리 쪽은 5분마다 받는데, 시연에서는 [즉시 수신]으로 바로 받아요.
+            모의 카드사에 카드 사용 내역을 생성합니다. 수신은 5분 주기이며 [즉시 수신]으로 바로 가져올 수 있습니다.
           </Typography.Paragraph>
           <Form layout="vertical">
             <Form.Item label="카드">
@@ -601,9 +608,8 @@ function CardEventPanel({
                   label="사용 일시"
                   style={{ marginBottom: 12 }}
                   extra={
-                    when
-                      ? `${when.format('YYYY-MM-DD HH:mm')} · ${when.format('M')}월 전표가 되어 ${when.format('M')}월 마감·이체에 들어가요`
-                      : '이번 달 내역은 다음 달이 되어야 마감할 수 있어요. 마감·이체까지 보이려면 지난달로 만드세요.'
+                    `${(when ?? dayjs()).format('M')}월 귀속 내역으로 생성됩니다` +
+                    (when ? '' : ' (이번 달은 월 종료 후 마감 가능)')
                   }
                 >
                   <Flex gap={8} wrap>
@@ -611,8 +617,8 @@ function CardEventPanel({
                       value={whenMode}
                       onChange={setWhenMode}
                       options={[
-                        { value: 'NOW', label: '지금' },
-                        { value: 'LAST_MONTH', label: '지난달' },
+                        { value: 'NOW', label: `지금 (${dayjs().format('M/D')})` },
+                        { value: 'LAST_MONTH', label: `지난달 (${resolveWhen('LAST_MONTH', null)!.format('M/D')})` },
                         { value: 'CUSTOM', label: '직접 고르기' },
                       ]}
                     />
@@ -667,7 +673,7 @@ function CardEventPanel({
                     onChange={setCancelApprovalNo}
                     placeholder="승인 내역 선택"
                     loading={approvals.isPending}
-                    notFoundContent="취소할 승인 내역이 없어요"
+                    notFoundContent="취소할 승인 내역이 없습니다"
                     options={(approvals.data ?? []).map((a) => ({
                       value: a.approvalNo,
                       label: `${dayjs(a.transactedAt).format('MM/DD HH:mm')} · ${a.merchantName} · ${a.totalAmount.toLocaleString('ko-KR')}원`,
@@ -675,7 +681,7 @@ function CardEventPanel({
                   />
                 </Form.Item>
                 <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
-                  결재 전 내역이 취소되면 승인 때 막히고(409), 이미 전표가 있으면 반대 분개가 만들어져요.
+                  결재 전 내역이 취소되면 승인이 거절되고, 전표가 있으면 반대 분개가 생성됩니다.
                 </Typography.Paragraph>
                 <Button
                   danger
@@ -704,16 +710,16 @@ function CardEventPanel({
               showIcon
               title={
                 <span>
-                  카드사에서 <b>{lastCollect.receivedCount}건</b>을 받아 <b>{lastCollect.savedCount}건</b>을 새로 저장했어요.
+                  카드사에서 <b>{lastCollect.receivedCount}건</b>을 받아 <b>{lastCollect.savedCount}건</b>을 새로 저장했습니다.
                   {lastCollect.duplicateCount > 0 &&
                     (cardMode === 'DUPLICATE'
-                      ? ` 같은 내역 ${lastCollect.duplicateCount}건은 건너뛰었어요.`
-                      : ` 이미 받은 ${lastCollect.duplicateCount}건은 건너뛰었어요.`)}
+                      ? ` 같은 내역 ${lastCollect.duplicateCount}건 제외.`
+                      : ` 이미 받은 ${lastCollect.duplicateCount}건 제외.`)}
                 </span>
               }
               description={
                 lastCollect.duplicateCount > 0 && cardMode === 'DUPLICATE'
-                  ? '(카드사, 승인번호, 승인·취소 구분)이 같으면 한 번만 저장해요. 직원 화면에도 한 건만 보여요.'
+                  ? '(카드사, 승인번호, 승인·취소 구분)이 같으면 1건만 저장됩니다.'
                   : `조회 구간 ${formatDateTime(lastCollect.requestedFrom)} ~ ${formatDateTime(lastCollect.requestedTo)}`
               }
             />
