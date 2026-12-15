@@ -51,19 +51,19 @@ export async function setSimMode(server: SimServer, body: SimModeRequest): Promi
 /** 서버별 모드(인터페이스 정의서 '모의 모드' 시트) */
 export const SIM_MODES: Record<SimServer, { mode: string; label: string; description: string }[]> = {
   card: [
-    { mode: 'NORMAL', label: '정상', description: '카드 내역과 청구 내역을 그대로 보내요.' },
-    { mode: 'DUPLICATE', label: '같은 내역 중복 전달', description: '같은 내역을 한 응답에 두 번 넣어요. 우리 쪽은 1건만 저장해야 해요.' },
-    { mode: 'WRONG_BILL', label: '청구액 틀리게', description: '한 카드사의 거래 1건 청구 금액을 바꿔요. 월 마감 대사가 불일치를 잡아야 해요.' },
+    { mode: 'NORMAL', label: '정상', description: '카드 내역과 청구 내역을 그대로 보냅니다.' },
+    { mode: 'DUPLICATE', label: '같은 내역 중복 전달', description: '같은 내역을 한 응답에 두 번 보냅니다.' },
+    { mode: 'WRONG_BILL', label: '청구액 틀리게', description: '거래 1건의 청구 금액을 바꿉니다.' },
   ],
   bank: [
-    { mode: 'NORMAL', label: '정상', description: '이체를 처리하고 바로 응답해요.' },
-    { mode: 'DELAY', label: '응답 지연', description: '처리한 뒤 늦게 응답해요(기본 5초 > 응답 제한 3초).' },
-    { mode: 'NO_RESPONSE', label: '무응답(처리는 됨)', description: '이체는 처리하고 응답만 보내지 않아요. 우리 쪽은 실패가 아니라 처리 중이어야 해요.' },
-    { mode: 'BANK_RECORD_DIFF', label: '은행 기록 어긋나게', description: '일자별 이체 내역에서 금액을 1원 바꿔요. 이체 대사가 불일치를 잡아야 해요.' },
+    { mode: 'NORMAL', label: '정상', description: '이체를 처리하고 바로 응답합니다.' },
+    { mode: 'DELAY', label: '응답 지연', description: '처리 후 늦게 응답합니다(기본 5초, 응답 제한 3초).' },
+    { mode: 'NO_RESPONSE', label: '무응답(처리는 됨)', description: '이체는 처리하고 응답하지 않습니다.' },
+    { mode: 'BANK_RECORD_DIFF', label: '은행 기록 어긋나게', description: '일자별 이체 내역 금액을 1원 바꿉니다.' },
   ],
   erp: [
-    { mode: 'NORMAL', label: '정상', description: '확정 전표를 받아요.' },
-    { mode: 'FAILURE', label: '일시 장애', description: '전표 전송에 503으로 응답해요. 승인은 그대로 되고, 정상으로 돌리면 같은 전표번호로 다시 보내요.' },
+    { mode: 'NORMAL', label: '정상', description: '전표를 정상 수신합니다.' },
+    { mode: 'FAILURE', label: '일시 장애', description: '전표 전송에 503으로 응답합니다.' },
   ],
 }
 

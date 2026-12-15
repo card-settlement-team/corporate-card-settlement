@@ -26,7 +26,7 @@ import { useIdempotencyKey } from '../../lib/idempotency'
 const LOW_RATIO = 0.1
 
 export function BudgetsPage() {
-  const [month, setMonth] = useState<Dayjs>(() => dayjs().startOf('month'))
+  const [month, setMonth] = useState<Dayjs>(() => dayjs().subtract(1, 'month').startOf('month'))
   const ym = month.format('YYYY-MM')
   const [transferOpen, setTransferOpen] = useState<{ to?: string } | null>(null)
 
@@ -106,7 +106,7 @@ export function BudgetsPage() {
     <>
       <PageHeader
         title="부서 예산"
-        description="부서별 예산·사용액·잔액이에요. 잔액보다 큰 결의는 승인되지 않으니, 모자란 부서에는 다른 부서 예산을 옮겨 주세요."
+        description="부서별 예산·사용액·잔액입니다. 잔액을 초과하는 결의는 승인되지 않습니다."
         extra={
           <Flex gap={8} wrap>
             <DatePicker
@@ -134,7 +134,7 @@ export function BudgetsPage() {
             unit={hasUsed ? '원' : undefined}
             icon={<PieChartOutlined />}
             tone="violet"
-            hint={hasUsed ? '결의 승인 때 차감, 카드 취소 때 복원' : '서버가 사용액을 보내지 않아요'}
+            hint={hasUsed ? '결의 승인 때 차감, 카드 취소 때 복원' : '사용액 정보 없음'}
           />
         </Col>
         <Col xs={24} sm={12} xl={6}>
@@ -157,8 +157,8 @@ export function BudgetsPage() {
           type="warning"
           showIcon
           style={{ marginBottom: 16 }}
-          title={`${low.map((b) => b.departmentName).join(', ')} 잔액이 얼마 남지 않았어요.`}
-          description="이 부서의 큰 결의는 승인 때 '예산 부족'으로 막혀요. 여유 있는 부서에서 예산을 옮기면 다시 승인할 수 있어요."
+          title={`${low.map((b) => b.departmentName).join(', ')} 잔액 부족 주의`}
+          description="잔액이 부족하면 결의 승인이 거절됩니다. 필요 시 예산을 이동해 주세요."
           action={
             <Button size="small" onClick={() => setTransferOpen({ to: low[0].departmentCode })}>
               예산 옮기기
@@ -200,11 +200,11 @@ export function BudgetsPage() {
                 </Table.Summary.Row>
               ) : null
             }
-            locale={{ emptyText: <Empty description={`${formatMonth(ym)} 예산이 배정된 부서가 없어요`} /> }}
+            locale={{ emptyText: <Empty description={`${formatMonth(ym)} 예산이 배정된 부서가 없습니다`} /> }}
           />
         )}
         <Typography.Paragraph type="secondary" style={{ fontSize: 12, margin: '12px 20px' }}>
-          예산 이동은 잔액만 옮기고 예산(배정액)은 그대로 둬요. 부서마다 언제나 '예산 + 받은 이동 − 보낸 이동 = 잔액 + 사용액'이 맞아요.
+          예산 이동은 잔액만 이동하며 배정액은 변경되지 않습니다.
         </Typography.Paragraph>
       </Card>
 
@@ -247,7 +247,7 @@ function TransferModal({
       idem.settle()
       const name = (code: string) => items.find((b) => b.departmentCode === code)?.departmentName ?? code
       message.success(
-        `${name(values.fromDepartmentCode)} → ${name(values.toDepartmentCode)} ${values.amount.toLocaleString('ko-KR')}원을 옮겼어요. ` +
+        `${name(values.fromDepartmentCode)} → ${name(values.toDepartmentCode)} ${values.amount.toLocaleString('ko-KR')}원 이동 완료. ` +
           `잔액 ${res.fromBalanceAmount.toLocaleString('ko-KR')}원 / ${res.toBalanceAmount.toLocaleString('ko-KR')}원`,
       )
       queryClient.invalidateQueries({ queryKey: budgetKeys.all })
@@ -290,14 +290,14 @@ function TransferModal({
         style={{ marginTop: 12 }}
       >
         <Flex gap={12} align="flex-start">
-          <Form.Item name="fromDepartmentCode" label="보내는 부서" rules={[{ required: true, message: '보내는 부서를 골라 주세요.' }]} style={{ flex: 1 }}>
+          <Form.Item name="fromDepartmentCode" label="보내는 부서" rules={[{ required: true, message: '보내는 부서를 선택해 주세요.' }]} style={{ flex: 1 }}>
             <Select options={options.filter((o) => o.value !== to)} placeholder="부서 선택" />
           </Form.Item>
           <ArrowRightOutlined style={{ marginTop: 40, color: colors.muted }} />
           <Form.Item
             name="toDepartmentCode"
             label="받는 부서"
-            rules={[{ required: true, message: '받는 부서를 골라 주세요.' }]}
+            rules={[{ required: true, message: '받는 부서를 선택해 주세요.' }]}
             style={{ flex: 1 }}
           >
             <Select options={options.filter((o) => o.value !== from)} placeholder="부서 선택" />
@@ -310,7 +310,7 @@ function TransferModal({
             { required: true, message: '옮길 금액을 입력해 주세요.' },
             { type: 'number', min: 1, message: '0보다 큰 금액을 입력해 주세요.' },
           ]}
-          extra={fromRow ? `보내는 부서 잔액 ${fromRow.balanceAmount.toLocaleString('ko-KR')}원까지 옮길 수 있어요.` : undefined}
+          extra={fromRow ? `이동 가능 금액: ${fromRow.balanceAmount.toLocaleString('ko-KR')}원` : undefined}
         >
           <InputNumber<number>
             style={{ width: '100%' }}
@@ -332,9 +332,9 @@ function TransferModal({
       {save.error && !toFormFields(save.error).length ? (
         <Alert type="error" showIcon title={errorMessage(save.error)} />
       ) : null}
-      <Tooltip title="같은 요청이 두 번 가도 한 번만 옮겨져요">
+      <Tooltip title="같은 요청이 중복돼도 한 번만 이동됩니다">
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          예산(배정액)은 그대로 두고 잔액만 옮겨요.
+          배정액은 변경되지 않고 잔액만 이동합니다.
         </Typography.Text>
       </Tooltip>
     </Modal>

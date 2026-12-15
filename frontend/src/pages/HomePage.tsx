@@ -45,7 +45,7 @@ function buildTodos(d: HomeSummary, roles: { approver: boolean; finance: boolean
       icon: <FileAddOutlined />,
       tone: 'primary',
       title: `결의에 담지 않은 카드 내역 ${d.unclaimedCount}건`,
-      description: '용도와 계정과목만 적으면 바로 결의를 올릴 수 있어요.',
+      description: '용도와 계정과목을 입력해 결의를 작성합니다.',
       action: '결의 작성',
       to: '/my/claims/new',
     })
@@ -56,7 +56,7 @@ function buildTodos(d: HomeSummary, roles: { approver: boolean; finance: boolean
       icon: <AuditOutlined />,
       tone: 'warning',
       title: `결재를 기다리는 결의 ${d.pendingApprovalCount}건`,
-      description: '부서원이 올린 결의를 확인하고 승인하거나 반려해 주세요.',
+      description: '부서원 결의를 확인하고 승인 또는 반려해 주세요.',
       action: '결재함',
       to: '/approvals',
     })
@@ -69,12 +69,12 @@ function buildTodos(d: HomeSummary, roles: { approver: boolean; finance: boolean
         tone: d.closingStatus === 'MISMATCH' ? 'danger' : 'violet',
         title:
           d.closingStatus === 'MISMATCH'
-            ? `${formatMonth(d.closingMonth)} 청구 대사가 맞지 않아요`
-            : `${formatMonth(d.closingMonth)} 마감을 시작할 수 있어요`,
+            ? `${formatMonth(d.closingMonth)} 청구 대사 불일치`
+            : `${formatMonth(d.closingMonth)} 마감 실행 가능`,
         description:
           d.closingStatus === 'MISMATCH'
             ? '불일치 내역을 확인하고 마감을 다시 실행해 주세요.'
-            : '부서 배부와 카드사 청구 대사를 한 번에 진행해요.',
+            : '부서 배부와 카드사 청구 대사를 진행합니다.',
         action: '월 마감',
         to: '/finance/closings',
       })
@@ -85,7 +85,7 @@ function buildTodos(d: HomeSummary, roles: { approver: boolean; finance: boolean
         icon: <BankOutlined />,
         tone: 'warning',
         title: `처리 중인 카드 대금 이체 ${d.processingTransferCount}건`,
-        description: '은행 응답을 기다리는 중이에요. 서버가 30초마다 다시 확인해요.',
+        description: '은행 응답 지연. 자동 재조회 중입니다.',
         action: '이체 현황',
         to: '/finance/transfers',
       })
@@ -96,7 +96,7 @@ function buildTodos(d: HomeSummary, roles: { approver: boolean; finance: boolean
         icon: <ReconciliationOutlined />,
         tone: 'danger',
         title: `대사 불일치 ${d.reconMismatchCount}건`,
-        description: '우리 기록과 카드사·은행 기록이 다른 내역이 있어요.',
+        description: '카드사·은행 기록과 다른 내역이 있습니다.',
         action: '대사 결과',
         to: '/finance/reconciliations',
       })
@@ -218,7 +218,7 @@ export function HomePage() {
             unit="건"
             icon={<CreditCardOutlined />}
             tone={d.unclaimedCount > 0 ? 'warning' : 'success'}
-            hint={d.unclaimedCount > 0 ? '용도를 적어 결의를 올려 주세요' : '모두 결의했어요'}
+            hint={d.unclaimedCount > 0 ? '결의를 작성해 주세요' : '모두 결의 완료'}
             onClick={() => navigate('/my/card-transactions')}
           />
         </Col>
@@ -243,8 +243,8 @@ export function HomePage() {
           <Flex align="center" gap={12}>
             <CheckCircleFilled style={{ fontSize: 22, color: colors.success }} />
             <div>
-              <div style={{ fontWeight: 600 }}>처리할 일이 없어요</div>
-              <Typography.Text type="secondary">새 카드 내역이나 결재 요청이 오면 여기에 보여 드릴게요.</Typography.Text>
+              <div style={{ fontWeight: 600 }}>처리할 일이 없습니다</div>
+              <Typography.Text type="secondary">새 카드 내역이나 결재 요청이 오면 표시됩니다.</Typography.Text>
             </div>
           </Flex>
         ) : (

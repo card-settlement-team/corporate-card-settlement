@@ -90,8 +90,8 @@ export function ClosingPage() {
       queryClient.invalidateQueries({ queryKey: closingKeys.allocations(ym) })
       queryClient.invalidateQueries({ queryKey: reconKeys.all })
       queryClient.invalidateQueries({ queryKey: homeKeys.summary })
-      if (now === 'CONFIRMED') message.success(`${formatMonth(ym)} 마감이 확정됐어요.`)
-      else if (now === 'MISMATCH') message.error('카드사 청구액과 맞지 않는 곳이 있어요.')
+      if (now === 'CONFIRMED') message.success(`${formatMonth(ym)} 마감이 확정되었습니다.`)
+      else if (now === 'MISMATCH') message.error('카드사 청구액 불일치가 있습니다.')
     }
     prevStatus.current = now
   }, [state?.status, ym, queryClient, message])
@@ -119,11 +119,12 @@ export function ClosingPage() {
     queryFn: () => getAllocations(ym, { size: 1 }),
     enabled: hasResult,
   })
+  const shares = shareMap(allocations.data?.summary ?? [], allocations.data?.totalAllocatedAmount ?? 0)
 
   const header = (
     <PageHeader
       title="월 마감"
-      description="부서 배부 → 카드사 청구 대사 → 확정을 한 번에 진행해요."
+      description="부서 배부 → 카드사 청구 대사 → 확정"
       extra={
         <DatePicker
           picker="month"
@@ -160,11 +161,11 @@ export function ClosingPage() {
   const canRun = isPastMonth && (state.status === 'OPEN' || state.status === 'MISMATCH')
   const runLabel = state.status === 'MISMATCH' ? `다시 실행 (${(latest?.runNo ?? 0) + 1}회차)` : '마감 실행'
   const runDisabledReason = !isPastMonth
-    ? '아직 끝나지 않은 달은 마감할 수 없어요'
+    ? '종료되지 않은 월은 마감할 수 없습니다'
     : state.status === 'CLOSING'
-      ? '마감이 진행 중이에요'
+      ? '마감 진행 중입니다'
       : state.status === 'CONFIRMED'
-        ? '이미 확정된 달이에요'
+        ? '이미 확정된 월입니다'
         : undefined
 
   return (
@@ -193,7 +194,7 @@ export function ClosingPage() {
               current={steps.current}
               status={steps.status}
               items={[
-                { title: '부서 배부', content: '500건씩 나눠 처리' },
+                { title: '부서 배부', content: '비용 부서별 배부' },
                 { title: '카드사 청구 대사', content: '총액·건수 비교' },
                 { title: '확정', content: '전표 변경 잠금' },
               ]}
@@ -202,10 +203,10 @@ export function ClosingPage() {
           <Flex vertical gap={8} align="flex-end">
             <Tooltip title={runDisabledReason}>
               <Popconfirm
-                title={`${formatMonth(ym)} 마감을 ${state.status === 'MISMATCH' ? '다시 ' : ''}시작할까요?`}
+                title={`${formatMonth(ym)} 마감을 ${state.status === 'MISMATCH' ? '다시 ' : ''}실행하시겠습니까?`}
                 description={
                   <div style={{ maxWidth: 280 }}>
-                    마감 중에는 이 달 결의를 승인할 수 없어요. 이미 배부한 전표는 다시 반영되지 않아요.
+                    마감 중에는 해당 월 결의를 승인할 수 없습니다.
                   </div>
                 }
                 okText="시작"
@@ -234,12 +235,9 @@ export function ClosingPage() {
                 부서 배부 중 <span className="num">{latest.processedCount.toLocaleString('ko-KR')}</span> /{' '}
                 <span className="num">{latest.targetCount.toLocaleString('ko-KR')}</span>건
               </Typography.Text>
-              <Typography.Text type="secondary">3초마다 새로 고쳐요</Typography.Text>
+              <Typography.Text type="secondary">3초마다 자동 갱신</Typography.Text>
             </Flex>
             <Progress percent={percent} status="active" strokeColor={colors.primary} />
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              서버가 멈춰도 다시 켜지면 처리한 위치부터 이어서 해요. 마감 중에는 이 달 결의 승인이 막혀요.
-            </Typography.Text>
           </div>
         )}
 
@@ -248,11 +246,11 @@ export function ClosingPage() {
             style={{ marginTop: 20 }}
             type="info"
             showIcon
-            title={isPastMonth ? '아직 마감하지 않은 달이에요.' : '아직 끝나지 않은 달이에요.'}
+            title={isPastMonth ? '마감 전입니다.' : '종료되지 않은 월입니다.'}
             description={
               isPastMonth
-                ? '마감을 실행하면 승인된 전표를 부서별로 나누고, 카드사 청구액과 맞춰 봐요.'
-                : '달이 끝난 뒤에 마감할 수 있어요.'
+                ? '마감 실행 시 부서 배부와 카드사 청구 대사를 진행합니다.'
+                : '월 종료 후 마감할 수 있습니다.'
             }
           />
         )}
@@ -261,8 +259,8 @@ export function ClosingPage() {
             style={{ marginTop: 20 }}
             type="success"
             showIcon
-            title="마감이 확정됐어요. 이 달 전표는 더 이상 바꿀 수 없어요."
-            description="이제 카드사에 대금을 이체할 수 있어요."
+            title="마감이 확정되었습니다. 해당 월 전표는 수정할 수 없습니다."
+            description="카드 대금 이체를 진행할 수 있습니다."
             action={
               <Button type="primary" icon={<BankOutlined />} onClick={() => navigate('/finance/transfers')}>
                 카드 대금 이체
@@ -275,8 +273,8 @@ export function ClosingPage() {
             style={{ marginTop: 20 }}
             type="error"
             showIcon
-            title="카드사 청구액과 우리 전표가 맞지 않아 확정하지 않았어요."
-            description="불일치 내역을 확인하고 원인을 고친 뒤 다시 실행해 주세요. 그 사이 이 달 결의는 승인할 수 있어요."
+            title="카드사 청구액 불일치로 확정되지 않았습니다."
+            description="불일치 내역을 확인한 뒤 다시 실행해 주세요."
             action={
               <Button icon={<FileSearchOutlined />} onClick={() => navigate(`/finance/reconciliations?tab=card&month=${ym}`)}>
                 불일치 내역 보기
@@ -306,7 +304,7 @@ export function ClosingPage() {
               unit="원"
               icon={<WalletOutlined />}
               tone="primary"
-              hint="전표의 비용(공급가) 합계를 끝전까지 나눴어요"
+              hint="비용(공급가) 합계 배부"
             />
           </Col>
           <Col xs={24} md={8}>
@@ -342,7 +340,7 @@ export function ClosingPage() {
               {recon.isPending ? (
                 <Skeleton active />
               ) : recon.isError && isReconNotFound(recon.error) ? (
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="이 달에 대사할 카드사 청구가 없어요" />
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="대사할 카드사 청구가 없습니다" />
               ) : recon.isError ? (
                 <ErrorAlert error={recon.error} />
               ) : (
@@ -394,6 +392,7 @@ export function ClosingPage() {
                   rowKey="departmentCode"
                   pagination={false}
                   dataSource={allocations.data.summary}
+                  // 비중은 소수 첫째 자리, 합계가 정확히 100.0%가 되게 나머지를 큰 순서로 나눈다
                   expandable={{
                     expandedRowRender: (row) => <DepartmentDetail month={ym} departmentCode={row.departmentCode} />,
                   }}
@@ -416,10 +415,8 @@ export function ClosingPage() {
                       key: 'share',
                       width: 110,
                       render: (_, row) => {
-                        const share = allocations.data.totalAllocatedAmount
-                          ? (row.allocatedAmount / allocations.data.totalAllocatedAmount) * 100
-                          : 0
-                        return <Progress percent={Math.round(share)} size="small" strokeColor={colors.primary} />
+                        const share = shares.get(row.departmentCode) ?? 0
+                        return <Progress percent={share} format={() => `${share.toFixed(1)}%`} size="small" strokeColor={colors.primary} />
                       },
                     },
                   ]}
@@ -471,7 +468,7 @@ export function ClosingPage() {
         <Card className="surface-card" style={{ marginTop: 16 }}>
           <Empty
             image={<CheckCircleFilled style={{ fontSize: 40, color: '#d1d5db' }} />}
-            description="마감을 실행하면 부서 배부 결과와 청구 대사 결과가 여기에 보여요."
+            description="마감 실행 후 배부·대사 결과가 표시됩니다."
           />
         </Card>
       )}
@@ -524,7 +521,7 @@ function DepartmentDetail({ month, departmentCode }: { month: string; department
           render: (v: number, r) => (
             <Flex justify="flex-end" gap={6}>
               {r.remainder && (
-                <Tooltip title="원 미만을 버리고 남은 끝전을 비율이 가장 큰 부서에 더했어요">
+                <Tooltip title="끝전 배부: 비율이 가장 큰 부서에 가산">
                   <Tag color="gold">끝전</Tag>
                 </Tooltip>
               )}
@@ -535,4 +532,20 @@ function DepartmentDetail({ month, departmentCode }: { month: string; department
       ]}
     />
   )
+}
+
+/** 부서별 비중(%)을 소수 첫째 자리로. 반올림 대신 최대 나머지 방식으로 합계를 100.0에 맞춘다 */
+function shareMap(rows: { departmentCode: string; allocatedAmount: number }[], total: number): Map<string, number> {
+  const out = new Map<string, number>()
+  if (!total || rows.length === 0) return out
+  const raw = rows.map((r) => ({ code: r.departmentCode, tenths: (r.allocatedAmount / total) * 1000 }))
+  const floors = raw.map((r) => ({ ...r, base: Math.floor(r.tenths), rest: r.tenths - Math.floor(r.tenths) }))
+  let left = 1000 - floors.reduce((sum, r) => sum + r.base, 0)
+  for (const r of [...floors].sort((a, b) => b.rest - a.rest)) {
+    if (left <= 0) break
+    r.base += 1
+    left -= 1
+  }
+  for (const r of floors) out.set(r.code, r.base / 10)
+  return out
 }

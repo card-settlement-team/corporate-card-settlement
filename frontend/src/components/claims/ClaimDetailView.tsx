@@ -140,14 +140,14 @@ export function ClaimDetailView({ claim, showHints = false }: { claim: ClaimDeta
             </Flex>
           ))}
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            부서별 금액은 참고용이에요. 원 미만 끝전은 월 마감 때 서버가 계산해요.
+            부서별 금액은 참고용입니다. 끝전은 월 마감 시 확정됩니다.
           </Typography.Text>
         </Flex>
       </Section>
 
       <Section title="결재 이력">
         {claim.history.length === 0 ? (
-          <Typography.Text type="secondary">아직 상신하지 않았어요.</Typography.Text>
+          <Typography.Text type="secondary">상신 전입니다.</Typography.Text>
         ) : (
           <Timeline
             items={claim.history.map((h) => ({

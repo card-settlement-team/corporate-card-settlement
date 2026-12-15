@@ -48,7 +48,7 @@ export const MEMBER_AUDIT_EVENT: Record<MemberAuditEvent, CodeInfo> = {
 
 export const CLAIM_STATUS: Record<ClaimStatus, CodeInfo> = {
   DRAFT: { label: '작성 중', color: 'default' },
-  SUBMITTED: { label: '상신', color: 'processing' },
+  SUBMITTED: { label: '결재 중', color: 'processing' },
   APPROVED: { label: '승인', color: 'success' },
   REJECTED: { label: '반려', color: 'error' },
 }
@@ -120,4 +120,15 @@ export const CARD_COMPANY_NAME: Record<string, string> = {
 export function cardCompanyName(code: string | null | undefined): string {
   if (!code) return '-'
   return CARD_COMPANY_NAME[code] ?? code
+}
+
+/** 은행 코드 → 이름. 이체 응답에는 은행 코드만 온다(모의 은행 999). */
+export const BANK_NAME: Record<string, string> = {
+  '999': '모의은행',
+}
+
+/** 입금 계좌 표시용: "모의은행(999)" */
+export function bankLabel(code: string | null | undefined): string {
+  if (!code) return '-'
+  return BANK_NAME[code] ? `${BANK_NAME[code]}(${code})` : code
 }

@@ -29,7 +29,9 @@ export interface ClaimPrefill {
 
 export function CardTransactionsPage() {
   const navigate = useNavigate()
-  const [month, setMonth] = useState<Dayjs>(() => dayjs().startOf('month'))
+  const [month, setMonth] = useState<Dayjs>(() => dayjs().subtract(1, 'month').startOf('month'))
+  // 고른 뒤 드롭다운이 열린 채 남는 경우가 있어 열림 상태를 직접 관리한다
+  const [pickerOpen, setPickerOpen] = useState(false)
   const [filter, setFilter] = useState<Filter>('all')
   const [selectedIds, setSelectedIds] = useState<number[]>([])
 
@@ -100,7 +102,7 @@ export function CardTransactionsPage() {
         if (r.transactionType === 'CANCEL') return <Typography.Text type="secondary">취소 내역</Typography.Text>
         if (r.canceled)
           return (
-            <Tooltip title="카드사에서 취소된 승인이라 결의에 담을 수 없어요">
+            <Tooltip title="취소된 승인은 결의에 담을 수 없습니다">
               <Tag color="volcano">취소됨</Tag>
             </Tooltip>
           )
@@ -122,14 +124,17 @@ export function CardTransactionsPage() {
     <>
       <PageHeader
         title="카드 사용 내역"
-        description="카드사에서 자동으로 받은 내역이에요. 결의에 담지 않은 내역을 골라 바로 결의를 올릴 수 있어요."
+        description="카드사에서 자동 수신한 사용 내역입니다."
         extra={
           <DatePicker
             picker="month"
             value={month}
+            open={pickerOpen}
+            onOpenChange={setPickerOpen}
             allowClear={false}
             format="YYYY년 M월"
             onChange={(v) => {
+              setPickerOpen(false)
               if (!v) return
               setMonth(v.startOf('month'))
               setSelectedIds([])
@@ -150,12 +155,12 @@ export function CardTransactionsPage() {
             unit="건"
             icon={<CreditCardOutlined />}
             tone={unclaimed.length ? 'warning' : 'success'}
-            hint={unclaimed.length ? '골라서 결의를 올려 주세요' : '모두 결의했어요'}
+            hint={unclaimed.length ? '선택 후 결의를 작성해 주세요' : '모두 결의 완료'}
             onClick={() => setFilter('unclaimed')}
           />
         </Col>
         <Col xs={24} md={8}>
-          <StatCard label="카드사 취소" value={canceledCount} unit="건" icon={<StopOutlined />} tone="neutral" hint="취소된 승인은 결의에 담을 수 없어요" />
+          <StatCard label="카드사 취소" value={canceledCount} unit="건" icon={<StopOutlined />} tone="neutral" hint="결의 대상 아님" />
         </Col>
       </Row>
 
@@ -195,7 +200,7 @@ export function CardTransactionsPage() {
               onChange: (keys) => setSelectedIds(keys as number[]),
               getCheckboxProps: (r) => ({ disabled: !isClaimable(r) }),
             }}
-            locale={{ emptyText: <Empty description="이 달에 받은 카드 내역이 없어요" /> }}
+            locale={{ emptyText: <Empty description="해당 월 카드 내역이 없습니다" /> }}
           />
         )}
         {selectedIds.length > 0 && (

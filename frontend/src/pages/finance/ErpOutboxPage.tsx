@@ -113,7 +113,7 @@ export function ErpOutboxPage() {
       // 전송됨이 된 뒤에도 서버는 마지막 오류를 지우지 않는다. 그때는 지난 기록으로 흐리게 보인다
       render: (v: string | null, r) =>
         v && r.sendStatus === 'SENT' ? (
-          <Tooltip title="보내기 전에 났던 오류예요. 다시 보내서 전송됐어요.">
+          <Tooltip title="재전송 전 발생한 오류(전송 완료)">
             <Typography.Text type="secondary" style={{ fontSize: 13 }}>
               {v}
             </Typography.Text>
@@ -132,7 +132,7 @@ export function ErpOutboxPage() {
     <>
       <PageHeader
         title="ERP 전송 현황"
-        description="승인으로 만든 전표를 회사 ERP로 보낸 결과예요. ERP가 멈춰도 승인은 막히지 않고, 돌아오면 같은 전표번호로 다시 보내요."
+        description="승인 전표의 ERP 전송 결과입니다."
       />
 
       <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
@@ -146,7 +146,7 @@ export function ErpOutboxPage() {
             unit="건"
             icon={<CloudUploadOutlined />}
             tone="neutral"
-            hint="10초마다 보내요"
+            hint="10초 주기 전송"
             onClick={() => {
               setFilter('PENDING')
               setPage(1)
@@ -174,8 +174,8 @@ export function ErpOutboxPage() {
           type="warning"
           showIcon
           style={{ marginBottom: 16 }}
-          title={`ERP가 응답하지 않아 ${retry.data!.totalCount}건이 재시도를 기다리고 있어요.`}
-          description="결의 승인과 전표는 이미 끝났어요. ERP가 돌아오면 같은 전표번호로 다시 보내서 ERP에는 한 건만 남아요. 반대 분개는 원 전표가 먼저 전송된 뒤에 보내요."
+          title={`ERP 응답 없음. ${retry.data!.totalCount}건 재시도 대기 중입니다.`}
+          description="결의 승인과 전표 생성은 완료되었습니다. ERP 복구 후 같은 전표번호로 재전송됩니다."
         />
       )}
 
@@ -196,7 +196,7 @@ export function ErpOutboxPage() {
           />
           {unsent > 0 && (
             <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-              <SyncOutlined spin /> 보낼 전표가 남아 3초마다 새로 고쳐요
+              <SyncOutlined spin /> 3초마다 자동 갱신 중
             </Typography.Text>
           )}
         </Flex>
@@ -220,7 +220,7 @@ export function ErpOutboxPage() {
               hideOnSinglePage: true,
               showSizeChanger: false,
             }}
-            locale={{ emptyText: <Empty description="보낼 전표가 아직 없어요. 결의를 승인하면 여기에 쌓여요." /> }}
+            locale={{ emptyText: <Empty description="전송 대상 전표가 없습니다." /> }}
           />
         )}
       </Card>

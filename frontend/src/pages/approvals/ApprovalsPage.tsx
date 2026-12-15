@@ -1,4 +1,4 @@
-import { CheckCircleFilled, CheckOutlined, CloseOutlined } from '@ant-design/icons'
+import { CheckCircleFilled, CheckOutlined, CloseOutlined, RightOutlined } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   App,
@@ -16,7 +16,6 @@ import {
   Skeleton,
   Table,
   Tag,
-  Tooltip,
   Typography,
 } from 'antd'
 import type { TableProps } from 'antd'
@@ -48,9 +47,9 @@ import { formatDateTime } from '../../lib/format'
 
 const QUICK_REASONS = [
   '용도를 구체적으로 적어 주세요.',
-  '계정과목이 맞지 않아요. 다시 확인해 주세요.',
+  '계정과목을 다시 확인해 주세요.',
   '부서 배부 비율을 다시 확인해 주세요.',
-  '업무와 관련 없는 사용으로 보여요.',
+  '업무 관련성을 확인할 수 없습니다.',
 ]
 
 function waitingText(submittedAt: string) {
@@ -66,10 +65,8 @@ export function ApprovalsPage() {
   const { message, modal } = App.useApp()
   const queryClient = useQueryClient()
   const [box, setBox] = useState<ApprovalBox>('PENDING')
-  const [selectedIds, setSelectedIds] = useState<number[]>([])
   const [openId, setOpenId] = useState<number | null>(null)
   const [rejectTarget, setRejectTarget] = useState<ApprovalItem | null>(null)
-  const [bulkRunning, setBulkRunning] = useState(false)
 
   const pending = useQuery({ queryKey: approvalKeys.box('PENDING'), queryFn: () => getApprovals('PENDING') })
   const done = useQuery({ queryKey: approvalKeys.box('DONE'), queryFn: () => getApprovals('DONE'), enabled: box === 'DONE' })
@@ -92,8 +89,7 @@ export function ApprovalsPage() {
   const approve = useMutation({
     mutationFn: (claimId: number) => approveClaim(claimId),
     onSuccess: (res) => {
-      message.success(`결의 ${res.claimId}번을 승인했어요. 전표 ${res.entryNo ?? ''}가 만들어졌어요.`)
-      setSelectedIds((ids) => ids.filter((id) => id !== res.claimId))
+      message.success(`결의 ${res.claimId}번이 승인되었습니다. 전표 ${res.entryNo ?? ''}`)
       if (openId === res.claimId) setOpenId(null)
       refreshAll()
     },
@@ -101,16 +97,16 @@ export function ApprovalsPage() {
       if (err instanceof ApiError && BUDGET_ERRORS.includes(err.code)) {
         // 예산 통제(DEC-46): 승인이 통째로 취소되고 결의는 결재 대기로 남는다. 토스트보다 오래 보이게 창으로 안내
         modal.warning({
-          title: err.code === 'LOCK_TIMEOUT' ? '다른 처리와 겹쳐 승인하지 못했어요' : '부서 예산 때문에 승인하지 못했어요',
+          title: err.code === 'LOCK_TIMEOUT' ? '다른 처리와 겹쳐 승인되지 않았습니다' : '부서 예산 부족으로 승인되지 않았습니다',
           content: (
             <div>
               <p style={{ margin: '8px 0' }}>{err.message}</p>
               <Typography.Text type="secondary" style={{ fontSize: 13 }}>
                 {err.code === 'LOCK_TIMEOUT'
-                  ? '결의는 결재 대기로 그대로 있어요. 잠시 후 다시 승인해 주세요.'
+                  ? '결재 대기 상태로 유지됩니다. 잠시 후 다시 승인해 주세요.'
                   : err.code === 'BUDGET_NOT_ALLOCATED'
-                    ? '결의는 결재 대기로 그대로 있어요. 이 결의가 들어갈 달의 부서 예산이 아직 없어요. 재무팀이 그 달 예산을 배정하면 다시 승인할 수 있어요.'
-                    : '결의는 결재 대기로 그대로 있어요. 재무팀이 부서 예산 화면에서 다른 부서 잔액을 옮겨 오면 다시 승인할 수 있어요.'}
+                    ? '결재 대기 상태로 유지됩니다. 해당 월 부서 예산 배정 후 다시 승인해 주세요.'
+                    : '결재 대기 상태로 유지됩니다. 예산 이동 후 다시 승인해 주세요.'}
               </Typography.Text>
             </div>
           ),
@@ -121,44 +117,6 @@ export function ApprovalsPage() {
       handleDecisionError(err)
     },
   })
-
-  const approveSelected = async () => {
-    const targets = (pending.data?.items ?? []).filter((r) => selectedIds.includes(r.claimId))
-    if (targets.length === 0) return
-    setBulkRunning(true)
-    const failures: { item: ApprovalItem; message: string }[] = []
-    // 일괄 승인 API가 없으므로 한 건씩 차례로 보낸다(각각 서버가 잠금·상태를 다시 확인).
-    for (const item of targets) {
-      try {
-        await approveClaim(item.claimId)
-      } catch (err) {
-        failures.push({ item, message: errorMessage(err) })
-      }
-    }
-    setBulkRunning(false)
-    setSelectedIds([])
-    refreshAll()
-    const okCount = targets.length - failures.length
-    if (failures.length === 0) {
-      message.success(`${okCount}건을 승인했어요.`)
-    } else {
-      modal.warning({
-        title: `${okCount}건 승인, ${failures.length}건은 승인하지 못했어요`,
-        content: (
-          <ul style={{ paddingInlineStart: 18, margin: '8px 0 0' }}>
-            {failures.map((f) => (
-              <li key={f.item.claimId}>
-                결의 {f.item.claimId} ({f.item.writerName}): {f.message}
-              </li>
-            ))}
-          </ul>
-        ),
-      })
-    }
-  }
-
-  const selectedRows = (pending.data?.items ?? []).filter((r) => selectedIds.includes(r.claimId))
-  const selectedSum = selectedRows.reduce((s, r) => s + r.totalAmount, 0)
 
   const baseColumns: TableProps<ApprovalItem>['columns'] = [
     {
@@ -210,34 +168,10 @@ export function ApprovalsPage() {
     ...baseColumns,
     {
       title: '',
-      key: 'actions',
-      width: 170,
+      key: 'open',
+      width: 90,
       align: 'right',
-      render: (_, r) => (
-        <Flex gap={6} justify="flex-end" onClick={(e) => e.stopPropagation()}>
-          <Button
-            size="small"
-            danger
-            icon={<CloseOutlined />}
-            disabled={!r.approvable || bulkRunning}
-            onClick={() => setRejectTarget(r)}
-          >
-            반려
-          </Button>
-          <Tooltip title={r.approvable ? undefined : '본인이 작성한 결의는 승인할 수 없어요'}>
-            <Button
-              size="small"
-              type="primary"
-              icon={<CheckOutlined />}
-              disabled={!r.approvable || bulkRunning}
-              loading={approve.isPending && approve.variables === r.claimId}
-              onClick={() => approve.mutate(r.claimId)}
-            >
-              승인
-            </Button>
-          </Tooltip>
-        </Flex>
-      ),
+      render: () => <Typography.Text type="secondary" style={{ fontSize: 13 }}>자세히 <RightOutlined /></Typography.Text>,
     },
   ]
 
@@ -262,7 +196,7 @@ export function ApprovalsPage() {
 
   return (
     <>
-      <PageHeader title="결재함" description="부서원이 올린 지출결의를 확인하고 승인하거나 반려해요." />
+      <PageHeader title="결재함" description="부서원 지출결의를 확인하고 승인 또는 반려합니다." />
 
       <Card className="surface-card" styles={{ body: { padding: 0 } }}>
         <Flex justify="space-between" align="center" style={{ padding: '14px 20px' }} wrap gap={8}>
@@ -270,7 +204,6 @@ export function ApprovalsPage() {
             value={box}
             onChange={(v) => {
               setBox(v)
-              setSelectedIds([])
             }}
             options={[
               {
@@ -286,7 +219,7 @@ export function ApprovalsPage() {
             ]}
           />
           <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-            {box === 'PENDING' ? '최근에 올라온 결의부터 보여요. 줄을 누르면 내용을 자세히 볼 수 있어요.' : '내가 승인·반려한 결의예요.'}
+            {box === 'PENDING' ? '최근 상신순 · 결의를 열어 내용을 확인한 뒤 승인·반려합니다' : '내가 승인·반려한 결의'}
           </Typography.Text>
         </Flex>
 
@@ -302,62 +235,21 @@ export function ApprovalsPage() {
             columns={box === 'PENDING' ? pendingColumns : doneColumns}
             pagination={false}
             onRow={(r) => ({ onClick: () => setOpenId(r.claimId), style: { cursor: 'pointer' } })}
-            rowSelection={
-              box === 'PENDING'
-                ? {
-                    selectedRowKeys: selectedIds,
-                    onChange: (keys) => setSelectedIds(keys as number[]),
-                    getCheckboxProps: (r) => ({ disabled: !r.approvable }),
-                  }
-                : undefined
-            }
             locale={{
               emptyText:
                 box === 'PENDING' ? (
                   <Flex vertical align="center" gap={8} style={{ padding: '32px 0' }}>
                     <CheckCircleFilled style={{ fontSize: 32, color: colors.success }} />
-                    <Typography.Text strong>결재할 결의가 없어요</Typography.Text>
-                    <Typography.Text type="secondary">새 결의가 올라오면 상단 알림에 숫자로 보여 드려요.</Typography.Text>
+                    <Typography.Text strong>결재할 결의가 없습니다</Typography.Text>
+                    <Typography.Text type="secondary">새 결의가 상신되면 상단 알림에 표시됩니다.</Typography.Text>
                   </Flex>
                 ) : (
-                  <Empty description="아직 처리한 결의가 없어요" />
+                  <Empty description="처리한 결의가 없습니다" />
                 ),
             }}
           />
         )}
       </Card>
-
-      {/* 여러 건 선택 시 아래 바 */}
-      {box === 'PENDING' && selectedIds.length > 0 && (
-        <div
-          style={{
-            position: 'sticky',
-            bottom: 16,
-            marginTop: 16,
-            background: colors.navy,
-            color: '#fff',
-            borderRadius: 12,
-            padding: '12px 20px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            boxShadow: '0 8px 24px rgba(15,27,61,0.25)',
-          }}
-        >
-          <span>
-            <b className="num">{selectedIds.length}건</b> 선택 · 합계{' '}
-            <Money value={selectedSum} strong style={{ color: '#fff' }} />
-          </span>
-          <Flex gap={8}>
-            <Button ghost onClick={() => setSelectedIds([])} disabled={bulkRunning}>
-              선택 해제
-            </Button>
-            <Button type="primary" icon={<CheckOutlined />} loading={bulkRunning} onClick={approveSelected}>
-              선택한 {selectedIds.length}건 승인
-            </Button>
-          </Flex>
-        </div>
-      )}
 
       <ClaimDrawer
         claimId={openId}
@@ -373,7 +265,6 @@ export function ApprovalsPage() {
         onClose={() => setRejectTarget(null)}
         onDone={(claimId) => {
           setRejectTarget(null)
-          setSelectedIds((ids) => ids.filter((id) => id !== claimId))
           if (openId === claimId) setOpenId(null)
           refreshAll()
         }}
@@ -450,7 +341,7 @@ function ClaimDrawer({
                 label: '상신',
                 children: formatDateTime(claim.history.filter((h) => h.actionType === 'SUBMIT').at(-1)?.actedAt),
               },
-              { key: 'entry', label: '전표', children: claim.entryNo ?? '승인하면 만들어져요' },
+              { key: 'entry', label: '전표', children: claim.entryNo ?? '승인 시 생성' },
             ]}
           />
           <ClaimDetailView claim={claim} showHints={claim.claimStatus === 'SUBMITTED'} />
@@ -478,7 +369,7 @@ function RejectModal({
   const reject = useMutation({
     mutationFn: ({ claimId, reason }: { claimId: number; reason: string }) => rejectClaim(claimId, reason),
     onSuccess: (res) => {
-      message.success(`결의 ${res.claimId}번을 반려했어요. 작성자가 고쳐서 다시 올릴 수 있어요.`)
+      message.success(`결의 ${res.claimId}번이 반려되었습니다.`)
       form.resetFields()
       onDone(res.claimId)
     },
@@ -523,10 +414,10 @@ function RejectModal({
           name="reason"
           label="반려 사유"
           rules={[
-            { required: true, whitespace: true, message: '반려 사유를 적어 주세요.' },
-            { max: 500, message: '500자 이내로 적어 주세요.' },
+            { required: true, whitespace: true, message: '반려 사유를 입력해 주세요.' },
+            { max: 500, message: '500자 이내로 입력해 주세요.' },
           ]}
-          extra="작성자에게 그대로 보여요. 무엇을 고치면 되는지 적어 주세요."
+          extra="작성자에게 그대로 표시됩니다."
         >
           <Input.TextArea rows={4} maxLength={500} showCount placeholder="예: 용도를 구체적으로 적어 주세요." />
         </Form.Item>

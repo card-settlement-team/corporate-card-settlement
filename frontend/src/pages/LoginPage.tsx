@@ -77,7 +77,7 @@ export function LoginPage() {
             showIcon
             icon={<LockOutlined />}
             title={mutation.error.message}
-            description="관리자가 사용자·권한 화면에서 잠금을 풀면 다시 로그인할 수 있어요."
+            description="관리자에게 잠금 해제를 요청해 주세요."
             style={{ marginBottom: 16 }}
           />
         ) : (

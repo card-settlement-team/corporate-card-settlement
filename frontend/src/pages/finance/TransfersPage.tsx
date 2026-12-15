@@ -54,7 +54,7 @@ import { Money } from '../../components/Money'
 import { PageHeader } from '../../components/PageHeader'
 import { StatCard } from '../../components/StatCard'
 import { StatusTag } from '../../components/StatusTag'
-import { TRANSFER_EVENT, TRANSFER_STATUS } from '../../lib/codes'
+import { bankLabel, TRANSFER_EVENT, TRANSFER_STATUS } from '../../lib/codes'
 import { errorMessage } from '../../lib/errors'
 import { formatDateTime, formatDateTimeSec, formatMonth } from '../../lib/format'
 import { useIdempotencyKey } from '../../lib/idempotency'
@@ -129,7 +129,7 @@ export function TransfersPage() {
     <>
       <PageHeader
         title="카드 대금 이체"
-        description="마감이 확정된 달의 카드 대금을 등록하고, 다른 재무 담당자가 승인하면 카드사 계좌로 보내요."
+        description="마감 확정 월의 카드 대금을 등록·승인해 카드사 계좌로 이체합니다."
         extra={
           <DatePicker
             picker="month"
@@ -151,7 +151,7 @@ export function TransfersPage() {
           <Card className="surface-card">
             <Empty
               image={<ClockCircleOutlined style={{ fontSize: 40, color: '#d1d5db' }} />}
-              description={`${formatMonth(ym)} 마감이 아직 확정되지 않았어요. 마감이 확정된 달만 이체할 수 있어요.`}
+              description={`${formatMonth(ym)} 마감 미확정. 마감 확정 월만 이체할 수 있습니다.`}
             >
               <Button type="primary" onClick={() => navigate('/finance/closings')}>
                 월 마감으로
@@ -183,7 +183,7 @@ export function TransfersPage() {
                 unit="건"
                 icon={<SafetyCertificateOutlined />}
                 tone={pending.length ? 'warning' : 'neutral'}
-                hint={pending.length ? '다른 재무 담당자가 승인해야 나가요' : undefined}
+                hint={pending.length ? '다른 재무 담당자 승인 필요' : undefined}
               />
             </Col>
             <Col xs={24} sm={12} xl={6}>
@@ -193,7 +193,7 @@ export function TransfersPage() {
                 unit="건"
                 icon={<SyncOutlined spin={processingCount > 0} />}
                 tone={processingCount ? 'warning' : 'neutral'}
-                hint={processingCount ? '3초마다 새로 고쳐요' : undefined}
+                hint={processingCount ? '3초마다 자동 갱신' : undefined}
               />
             </Col>
             <Col xs={24} sm={12} xl={6}>
@@ -220,8 +220,8 @@ export function TransfersPage() {
               style={{ marginTop: 16 }}
               type="success"
               showIcon
-              title="모든 카드사에 대금 이체를 마쳤어요."
-              description="다음 날 은행 이체 내역과 맞춰 보는 이체 대사로 최종 확인해요."
+              title="모든 카드사 대금 이체가 완료되었습니다."
+              description="익일 이체 대사로 최종 확인합니다."
               action={
                 <Button onClick={() => navigate(`/finance/reconciliations?tab=bank&date=${items[0].requestedAt?.slice(0, 10)}`)}>
                   이체 대사
@@ -266,11 +266,11 @@ function PreviewCard({ preview, onExecute }: { preview: TransferPreview; onExecu
         type="info"
         showIcon
         style={{ marginBottom: 16 }}
-        title={empty ? '마감은 확정됐지만 이 달에 카드사가 보낸 청구가 없어서 이체할 대금이 없어요.' : '마감이 확정됐어요. 카드사가 보낸 청구 총액만큼 이체를 등록해요.'}
+        title={empty ? '해당 월 카드사 청구가 없어 이체할 대금이 없습니다.' : '마감이 확정되었습니다. 카드사 청구 총액으로 이체를 등록합니다.'}
         description={
           empty
             ? undefined
-            : '등록하면 승인 대기가 되고, 등록한 사람이 아닌 다른 재무 담당자가 승인해야 은행으로 나가요. 금액은 서버가 확정 때 받은 청구 내역으로 다시 계산해요.'
+            : '등록 후 다른 재무 담당자가 승인하면 은행으로 이체됩니다.'
         }
       />
       <PreviewTable preview={preview} />
@@ -292,7 +292,7 @@ function PreviewTable({ preview }: { preview: TransferPreview }) {
           key: 'account',
           render: (_, r) => (
             <span className="num">
-              모의은행({r.depositBankCode}) {r.depositAccountNo} · {r.depositHolderName}
+              {bankLabel(r.depositBankCode)} {r.depositAccountNo} · {r.depositHolderName}
             </span>
           ),
         },
@@ -331,9 +331,9 @@ function RegisterModal({
       idem.settle()
       // V9 서버는 승인 대기(PENDING)로 등록만 한다. V9 전 서버는 바로 은행에 요청한다.
       if (res.transfers.some((t) => t.status === 'PENDING')) {
-        message.success(`${res.transfers.length}건을 등록했어요. 다른 재무 담당자가 승인하면 은행으로 나가요.`)
+        message.success(`${res.transfers.length}건이 등록되었습니다. 다른 재무 담당자의 승인이 필요합니다.`)
       } else {
-        message.success(`${res.transfers.length}건의 이체를 은행에 요청했어요.`)
+        message.success(`${res.transfers.length}건의 이체를 은행에 요청했습니다.`)
       }
       onFinished()
     },
@@ -341,7 +341,7 @@ function RegisterModal({
       idem.settle(err)
       if (err instanceof ApiError && (err.isNoResponse || err.status >= 500)) {
         // 서버에는 요청이 들어갔을 수 있으므로 실패로 보지 않고 목록으로 다시 확인한다(팀 합의 11/27)
-        message.warning('응답이 늦어지고 있어요. 이체 목록에서 결과를 확인할게요.')
+        message.warning('응답이 지연되고 있습니다. 이체 목록에서 결과를 확인합니다.')
         onFinished()
         return
       }
@@ -367,13 +367,9 @@ function RegisterModal({
       closable={!execute.isPending}
     >
       <Typography.Paragraph>
-        아래 계좌로 보낼 이체를 등록해요. 등록하면 <b>승인 대기</b>가 되고, 등록한 사람이 아닌 다른 재무 담당자가 승인해야
-        은행으로 나가요.
+        아래 계좌로 이체를 등록합니다. 등록 후 <b>승인 대기</b> 상태가 되며, 다른 재무 담당자가 승인해야 이체됩니다.
       </Typography.Paragraph>
       <PreviewTable preview={preview} />
-      <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: 12, marginBottom: 0 }}>
-        이체번호는 서버가 만들어 은행에 보내요. 같은 요청이 두 번 가도 은행은 한 번만 처리해요.
-      </Typography.Paragraph>
     </Modal>
   )
 }
@@ -392,13 +388,13 @@ function PendingNotice({ pending }: { pending: Transfer[] }) {
       icon={<SafetyCertificateOutlined />}
       title={
         approvable.length
-          ? `승인을 기다리는 이체가 ${approvable.length}건 있어요. 금액과 계좌를 확인하고 승인해 주세요.`
-          : `승인 대기 ${pending.length}건. 다른 재무 담당자가 승인하면 은행으로 나가요.`
+          ? `승인 대기 ${approvable.length}건. 금액과 계좌를 확인하고 승인해 주세요.`
+          : `승인 대기 ${pending.length}건. 다른 재무 담당자의 승인이 필요합니다.`
       }
       description={
         mine.length === pending.length
-          ? '본인이 등록한 이체는 직접 승인할 수 없어요(입력자와 승인자 분리). 다른 재무 담당자에게 승인을 요청해 주세요.'
-          : '승인하지 않은 이체는 은행에 가지 않아요.'
+          ? '본인이 등록한 이체는 승인할 수 없습니다. 다른 재무 담당자에게 승인을 요청해 주세요.'
+          : '승인 전 이체는 은행에 요청되지 않습니다.'
       }
     />
   )
@@ -443,7 +439,7 @@ function TransferCard({
     mutationFn: () => inquireTransfer(t.transferNo),
     onSuccess: (res) => {
       message.success(
-        res.status === 'DONE' ? `${t.cardCompanyName} 이체가 은행에서 완료된 것을 확인했어요.` : '은행에 다시 물어봤어요.',
+        res.status === 'DONE' ? `${t.cardCompanyName} 이체 완료가 확인되었습니다.` : '은행 재조회를 완료했습니다.',
       )
       onChanged()
     },
@@ -504,7 +500,7 @@ function TransferCard({
             </Button>
           )}
           {canInquire && (
-            <Tooltip title="이 이체번호로 은행에 처리 결과를 바로 다시 물어봐요">
+            <Tooltip title="이 이체번호로 은행 처리 결과를 즉시 재조회합니다">
               <Button
                 type={t.status === 'MANUAL_CHECK' ? 'primary' : 'default'}
                 icon={<ReloadOutlined />}
@@ -523,16 +519,16 @@ function TransferCard({
       {t.status === 'PENDING' && (
         <Typography.Text type="secondary" style={{ display: 'block', marginTop: 6, fontSize: 13 }}>
           {t.approvable
-            ? '승인하면 바로 은행에 이체를 요청해요.'
+            ? '승인 즉시 은행에 이체를 요청합니다.'
             : isMine
-              ? '본인이 등록한 이체라 다른 재무 담당자가 승인해야 해요.'
-              : '승인 전이라 은행에는 아직 보내지 않았어요.'}
+              ? '본인 등록 건 · 다른 재무 담당자 승인 필요'
+              : '승인 전 · 은행 미요청'}
         </Typography.Text>
       )}
 
       {t.status === 'REQUESTED' && (
         <Typography.Text type="secondary" style={{ display: 'block', marginTop: 12 }}>
-          <SyncOutlined spin /> 은행에 요청했어요. 응답을 기다리는 중이에요.
+          <SyncOutlined spin /> 은행 요청 완료. 응답 대기 중입니다.
         </Typography.Text>
       )}
 
@@ -542,11 +538,10 @@ function TransferCard({
           type="warning"
           showIcon
           icon={<SyncOutlined spin />}
-          title="은행 응답이 늦어 처리 중이에요. 실패가 아니에요."
+          title="은행 응답 지연. 자동 재조회 중입니다."
           description={
             <div>
-              은행이 이미 이체했을 수 있어서 같은 이체번호로 결과를 다시 물어보고 있어요.
-              <Flex align="center" gap={12} style={{ marginTop: 8 }}>
+              <Flex align="center" gap={12}>
                 <Progress
                   percent={(t.inquiryCount / MAX_INQUIRY) * 100}
                   steps={MAX_INQUIRY}
@@ -568,8 +563,8 @@ function TransferCard({
           style={{ marginTop: 14 }}
           type="error"
           showIcon
-          title={`재조회 ${MAX_INQUIRY}회 동안 은행 결과를 확인하지 못했어요.`}
-          description="은행에서 이미 돈이 나갔을 수 있어서 다시 이체하지 않아요. [다시 조회]로 결과를 확인하거나, 다음 날 이체 대사로 확정해 주세요."
+          title={`재조회 ${MAX_INQUIRY}회 결과 미확인. [다시 조회] 또는 익일 이체 대사로 확정하십시오.`}
+          description="※ 결과 미확인 건은 재이체 불가"
         />
       )}
 
@@ -586,8 +581,7 @@ function TransferCard({
           style={{ marginTop: 14 }}
           type="error"
           showIcon
-          title={`은행이 이체를 거절했어요. ${t.bankResultMessage ?? ''}`}
-          description="실패한 이체를 다시 보내는 기능은 이번 범위에 없어요."
+          title={`은행 이체 거절. ${t.bankResultMessage ?? ''}`}
         />
       )}
 
@@ -614,14 +608,14 @@ function ApproveModal({ transfer: t, onClose, onFinished }: { transfer: Transfer
     mutationFn: () => approveTransfer(t.transferNo, idem.key),
     onSuccess: () => {
       idem.settle()
-      message.success(`${t.cardCompanyName} 이체를 승인했어요. 은행에 요청해요.`)
+      message.success(`${t.cardCompanyName} 이체가 승인되었습니다. 은행에 요청합니다.`)
       onFinished()
     },
     onError: (err) => {
       idem.settle(err)
       if (err instanceof ApiError && (err.isNoResponse || err.status >= 500)) {
         // 승인이 커밋됐을 수 있으니 실패로 보지 않고 목록으로 다시 확인한다(팀 합의 11/27)
-        message.warning('응답이 늦어지고 있어요. 이체 목록에서 결과를 확인할게요.')
+        message.warning('응답이 지연되고 있습니다. 이체 목록에서 결과를 확인합니다.')
         onFinished()
         return
       }
@@ -651,14 +645,14 @@ function ApproveModal({ transfer: t, onClose, onFinished }: { transfer: Transfer
         bordered
         items={[
           { key: 'amount', label: '금액', children: <Money value={t.amount} strong /> },
-          { key: 'account', label: '입금 계좌', children: <span className="num">{t.depositBankCode} {t.depositAccountNo}</span> },
+          { key: 'account', label: '입금 계좌', children: <span className="num">{bankLabel(t.depositBankCode)} {t.depositAccountNo}</span> },
           { key: 'month', label: '청구월', children: formatMonth(t.billingMonth) },
           { key: 'no', label: '이체번호', children: <span className="num">{t.transferNo}</span> },
           { key: 'maker', label: '등록자', children: <span className="num">{t.createdBy}</span> },
         ]}
       />
       <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: 12, marginBottom: 0 }}>
-        승인하면 바로 은행에 이체를 요청하고, 보낸 뒤에는 되돌릴 수 없어요. 두 사람이 동시에 승인해도 은행 요청은 한 번만 나가요.
+        승인 즉시 은행에 이체를 요청하며, 요청 후에는 취소할 수 없습니다.
       </Typography.Paragraph>
     </Modal>
   )
@@ -694,7 +688,7 @@ function TransferDrawer({ transferNo, onClose }: { transferNo: string | null; on
               { key: 'status', label: '상태', children: <StatusTag codes={TRANSFER_STATUS} value={t.status} /> },
               { key: 'amount', label: '금액', children: <Money value={t.amount} strong /> },
               { key: 'month', label: '청구월', children: formatMonth(t.billingMonth) },
-              { key: 'account', label: '입금 계좌', children: `${t.depositBankCode} ${t.depositAccountNo}`, span: 2 },
+              { key: 'account', label: '입금 계좌', children: `${bankLabel(t.depositBankCode)} ${t.depositAccountNo}`, span: 2 },
               ...(t.createdBy
                 ? [
                     { key: 'maker', label: '등록자', children: t.createdBy },
@@ -709,36 +703,66 @@ function TransferDrawer({ transferNo, onClose }: { transferNo: string | null; on
             요청·응답·재조회 이력
           </Typography.Title>
           <Timeline
-            items={t.history.map((h) => ({
-              color:
-                h.toStatus === 'DONE'
-                  ? 'green'
-                  : h.toStatus === 'MANUAL_CHECK' || h.toStatus === 'FAILED'
-                    ? 'red'
-                    : h.eventType === 'TIMEOUT' || h.detailMessage?.includes('timed out')
-                      ? 'orange'
-                      : 'blue',
-              content: (
-                <div>
-                  <Flex gap={8} align="baseline" wrap>
-                    <Typography.Text strong>
-                      {TRANSFER_EVENT[h.eventType]}
-                      {h.inquirySeq ? ` ${h.inquirySeq}차` : ''}
-                    </Typography.Text>
-                    <Typography.Text type="secondary" className="num" style={{ fontSize: 12 }}>
-                      {formatDateTimeSec(h.occurredAt)}
-                    </Typography.Text>
-                  </Flex>
-                  <div style={{ fontSize: 13 }}>
-                    {h.fromStatus ? `${TRANSFER_STATUS[h.fromStatus].label} → ` : ''}
-                    {TRANSFER_STATUS[h.toStatus].label}
-                    {h.httpStatus ? ` · HTTP ${h.httpStatus}` : ''}
-                    {h.bankResultCode ? ` · 은행 결과 ${h.bankResultCode}` : ''}
-                  </div>
-                  {h.detailMessage && <div style={{ fontSize: 12, color: colors.muted }}>{h.detailMessage}</div>}
-                </div>
-              ),
-            }))}
+            items={[
+              ...t.history.map((h) => ({
+                at: h.occurredAt,
+                order: 1,
+                item: {
+                  color:
+                    h.toStatus === 'DONE'
+                      ? 'green'
+                      : h.toStatus === 'MANUAL_CHECK' || h.toStatus === 'FAILED'
+                        ? 'red'
+                        : h.eventType === 'TIMEOUT' || h.detailMessage?.includes('timed out')
+                          ? 'orange'
+                          : 'blue',
+                  content: (
+                    <div>
+                      <Flex gap={8} align="baseline" wrap>
+                        <Typography.Text strong>
+                          {TRANSFER_EVENT[h.eventType]}
+                          {h.inquirySeq ? ` ${h.inquirySeq}차` : ''}
+                        </Typography.Text>
+                        <Typography.Text type="secondary" className="num" style={{ fontSize: 12 }}>
+                          {formatDateTimeSec(h.occurredAt)}
+                        </Typography.Text>
+                      </Flex>
+                      <div style={{ fontSize: 13 }}>
+                        {h.fromStatus ? `${TRANSFER_STATUS[h.fromStatus].label} → ` : ''}
+                        {TRANSFER_STATUS[h.toStatus].label}
+                        {h.bankResultCode ? ` · 은행 결과 ${h.bankResultCode}` : ''}
+                      </div>
+                      {h.detailMessage && <div style={{ fontSize: 12, color: colors.muted }}>{h.detailMessage}</div>}
+                    </div>
+                  ),
+                },
+              })),
+              // 승인은 이력 테이블에 따로 남지 않아 상세 응답의 승인자·승인 시각으로 한 줄 넣는다
+              ...(t.approvedBy && t.approvedAt
+                ? [
+                    {
+                      at: t.approvedAt,
+                      order: 0,
+                      item: {
+                        color: 'gray',
+                        content: (
+                          <div>
+                            <Flex gap={8} align="baseline" wrap>
+                              <Typography.Text strong>승인</Typography.Text>
+                              <Typography.Text type="secondary" className="num" style={{ fontSize: 12 }}>
+                                {formatDateTimeSec(t.approvedAt)}
+                              </Typography.Text>
+                            </Flex>
+                            <div style={{ fontSize: 13 }}>승인자 {t.approvedBy}</div>
+                          </div>
+                        ),
+                      },
+                    },
+                  ]
+                : []),
+            ]
+              .sort((a, b) => dayjs(a.at).valueOf() - dayjs(b.at).valueOf() || a.order - b.order)
+              .map((e) => e.item)}
           />
         </>
       ) : null}
