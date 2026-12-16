@@ -77,8 +77,10 @@ export function BudgetsPage() {
       key: 'rate',
       width: 200,
       render: (_, b) => {
-        if (b.usedAmount === undefined || b.budgetAmount === 0) return <Typography.Text type="secondary">-</Typography.Text>
-        const pct = Math.round((b.usedAmount / b.budgetAmount) * 100)
+        // 배정액에는 예산 이동이 빠져 있어, 이동을 반영한 가용액(사용액 + 잔액)으로 나눈다
+        const available = (b.usedAmount ?? 0) + b.balanceAmount
+        if (b.usedAmount === undefined || available === 0) return <Typography.Text type="secondary">-</Typography.Text>
+        const pct = Math.round((b.usedAmount / available) * 100)
         return (
           <Progress
             percent={Math.min(pct, 100)}

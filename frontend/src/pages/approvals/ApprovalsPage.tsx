@@ -106,7 +106,7 @@ export function ApprovalsPage() {
                   ? '결재 대기 상태로 유지됩니다. 잠시 후 다시 승인해 주세요.'
                   : err.code === 'BUDGET_NOT_ALLOCATED'
                     ? '결재 대기 상태로 유지됩니다. 해당 월 부서 예산 배정 후 다시 승인해 주세요.'
-                    : '결재 대기 상태로 유지됩니다. 예산 이동 후 다시 승인해 주세요.'}
+                    : '결재 대기 상태로 유지됩니다.'}
               </Typography.Text>
             </div>
           ),

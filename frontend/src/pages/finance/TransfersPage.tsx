@@ -55,7 +55,7 @@ import { PageHeader } from '../../components/PageHeader'
 import { StatCard } from '../../components/StatCard'
 import { StatusTag } from '../../components/StatusTag'
 import { bankLabel, TRANSFER_EVENT, TRANSFER_STATUS } from '../../lib/codes'
-import { errorMessage } from '../../lib/errors'
+import { errorMessage, plainDetail } from '../../lib/errors'
 import { formatDateTime, formatDateTimeSec, formatMonth } from '../../lib/format'
 import { useIdempotencyKey } from '../../lib/idempotency'
 import { POLL_FAST_MS, POLL_SLOW_MS } from '../../lib/polling'
@@ -727,7 +727,7 @@ function TransferDrawer({ transferNo, onClose }: { transferNo: string | null; on
                         {TRANSFER_STATUS[h.toStatus].label}
                         {h.bankResultCode ? ` · 은행 결과 ${h.bankResultCode}` : ''}
                       </div>
-                      {h.detailMessage && <div style={{ fontSize: 12, color: colors.muted }}>{h.detailMessage}</div>}
+                      {h.detailMessage && <div style={{ fontSize: 12, color: colors.muted }}>{plainDetail(h.detailMessage)}</div>}
                     </div>
                   ),
                 },
