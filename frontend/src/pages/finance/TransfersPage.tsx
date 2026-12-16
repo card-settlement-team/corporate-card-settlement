@@ -267,11 +267,6 @@ function PreviewCard({ preview, onExecute }: { preview: TransferPreview; onExecu
         showIcon
         style={{ marginBottom: 16 }}
         title={empty ? '해당 월 카드사 청구가 없어 이체할 대금이 없습니다.' : '마감이 확정되었습니다. 카드사 청구 총액으로 이체를 등록합니다.'}
-        description={
-          empty
-            ? undefined
-            : '등록 후 다른 재무 담당자가 승인하면 은행으로 이체됩니다.'
-        }
       />
       <PreviewTable preview={preview} />
     </Card>

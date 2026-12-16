@@ -697,7 +697,7 @@ function CardEventPanel({
               </Col>
             </Row>
             <Checkbox checked={autoCollect} onChange={(e) => setAutoCollect(e.target.checked)} style={{ marginTop: 16 }}>
-              발생시키고 바로 우리 쪽으로 수신하기
+              발생 후 즉시 수신
             </Checkbox>
           </Form>
 

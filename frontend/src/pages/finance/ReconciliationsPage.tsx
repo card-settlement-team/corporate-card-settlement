@@ -118,11 +118,11 @@ function CardBillRecon() {
 
   const summaryColumns: TableProps<ReconItem>['columns'] = [
     { title: '카드사', dataIndex: 'cardCompanyName' },
-    { title: '우리 전표(미지급금)', dataIndex: 'expectedAmount', align: 'right', render: (v: number) => <Money value={v} /> },
+    { title: '장부 금액(미지급금)', dataIndex: 'expectedAmount', align: 'right', render: (v: number) => <Money value={v} /> },
     { title: '카드사 청구액', dataIndex: 'actualAmount', align: 'right', render: (v: number) => <Money value={v} /> },
-    { title: '차이(청구 − 우리)', dataIndex: 'differenceAmount', align: 'right', render: (v: number) => <Money value={v} signed highlightNonZero /> },
+    { title: '차이(청구 − 장부)', dataIndex: 'differenceAmount', align: 'right', render: (v: number) => <Money value={v} signed highlightNonZero /> },
     {
-      title: '건수(우리 / 청구)',
+      title: '건수(장부 / 청구)',
       key: 'count',
       align: 'right',
       render: (_, r) => (
@@ -148,7 +148,7 @@ function CardBillRecon() {
     { title: '카드사', dataIndex: 'cardCompanyName' },
     { title: '승인번호', dataIndex: 'approvalNo', render: (v: string) => <span className="num">{v}</span> },
     { title: '구분', dataIndex: 'transactionType', render: (v: ReconItem['transactionType']) => <StatusTag codes={TRANSACTION_TYPE} value={v} /> },
-    { title: '우리 기록', dataIndex: 'expectedAmount', align: 'right', render: (v: number | null) => <Money value={v} /> },
+    { title: '장부 금액', dataIndex: 'expectedAmount', align: 'right', render: (v: number | null) => <Money value={v} /> },
     { title: '카드사 청구', dataIndex: 'actualAmount', align: 'right', render: (v: number | null) => <Money value={v} /> },
     { title: '차이', dataIndex: 'differenceAmount', align: 'right', render: (v: number | null) => <Money value={v} signed highlightNonZero /> },
     { title: '사유', dataIndex: 'mismatchReason', render: (v: ReconItem['mismatchReason']) => (v ? MISMATCH_REASON[v] : '-') },
@@ -293,10 +293,10 @@ function BankTransferRecon() {
   const columns: TableProps<ReconItem>['columns'] = [
     { title: '이체번호', dataIndex: 'transferNo', render: (v: string) => <span className="num">{v}</span> },
     { title: '카드사', dataIndex: 'cardCompanyName' },
-    { title: '우리 금액', dataIndex: 'expectedAmount', align: 'right', render: (v: number) => <Money value={v} /> },
-    { title: '은행 금액', dataIndex: 'actualAmount', align: 'right', render: (v: number) => <Money value={v} /> },
+    { title: '회사 기록', dataIndex: 'expectedAmount', align: 'right', render: (v: number) => <Money value={v} /> },
+    { title: '은행 기록', dataIndex: 'actualAmount', align: 'right', render: (v: number) => <Money value={v} /> },
     { title: '차이', dataIndex: 'differenceAmount', align: 'right', render: (v: number) => <Money value={v} signed highlightNonZero /> },
-    { title: '우리 상태', dataIndex: 'expectedStatus', render: (v: ReconItem['expectedStatus']) => <StatusTag codes={TRANSFER_STATUS} value={v} /> },
+    { title: '회사 상태', dataIndex: 'expectedStatus', render: (v: ReconItem['expectedStatus']) => <StatusTag codes={TRANSFER_STATUS} value={v} /> },
     { title: '은행 상태', dataIndex: 'actualStatus', render: (v: ReconItem['actualStatus']) => <StatusTag codes={TRANSFER_STATUS} value={v} /> },
     {
       title: '결과',
@@ -364,7 +364,7 @@ function BankTransferRecon() {
               type="warning"
               showIcon
               style={{ marginBottom: 16 }}
-              title="은행 처리 완료, 당사 미확정 이체가 있습니다."
+              title="은행 처리 완료, 회사 기록 미확정 이체가 있습니다."
               description="카드 대금 이체 화면에서 [다시 조회]로 확정해 주세요."
               action={<Button onClick={() => navigate('/finance/transfers')}>카드 대금 이체</Button>}
             />
