@@ -30,7 +30,7 @@ server {
 
     # 모의 카드사 시연 제어판 API (/sim/card/** -> mock-card:8081/sim/**) — Basic Auth 필수
     location ^~ /sim/card/ {
-        auth_basic "Mock Card Simulation";
+        auth_basic "Simulation Control";
         auth_basic_user_file /etc/nginx/auth/.htpasswd;
 
         set $mock_card_upstream http://mock-card:8081;
@@ -47,7 +47,7 @@ server {
 
     # 모의 은행 시연 제어판 API (/sim/bank/** -> mock-bank:8082/sim/**) — Basic Auth 필수
     location ^~ /sim/bank/ {
-        auth_basic "Mock Bank Simulation";
+        auth_basic "Simulation Control";
         auth_basic_user_file /etc/nginx/auth/.htpasswd;
 
         set $mock_bank_upstream http://mock-bank:8082;
@@ -64,7 +64,7 @@ server {
 
     # 모의 ERP 시연 제어판 API (/sim/erp/** -> mock-erp:8083/sim/**) — Basic Auth 필수
     location ^~ /sim/erp/ {
-        auth_basic "Mock ERP Simulation";
+        auth_basic "Simulation Control";
         auth_basic_user_file /etc/nginx/auth/.htpasswd;
 
         set $mock_erp_upstream http://mock-erp:8083;
