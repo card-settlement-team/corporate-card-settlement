@@ -101,8 +101,8 @@ export const MISMATCH_REASON: Record<MismatchReason, string> = {
   AMOUNT_DIFF: '금액 다름',
   COUNT_DIFF: '건수 다름',
   STATUS_DIFF: '상태 다름',
-  ONLY_OURS: '우리에게만 있음',
-  ONLY_EXTERNAL: '외부 기관에만 있음',
+  ONLY_OURS: '회사 기록에만 있음',
+  ONLY_EXTERNAL: '외부 기관 기록에만 있음',
 }
 
 export const OUTBOX_STATUS: Record<OutboxStatus, CodeInfo> = {

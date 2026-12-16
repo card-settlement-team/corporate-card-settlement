@@ -32,3 +32,8 @@ export function toFormFields(err: unknown) {
 export function isReconNotFound(err: unknown) {
   return err instanceof ApiError && (err.code === 'RECON_RESULT_NOT_FOUND' || err.status === 404)
 }
+
+/** 서버가 이력에 남긴 자바 예외 이름을 화면용 문구로 바꾼다(예: java.net.http.HttpTimeoutException: ... → 시간 초과) */
+export function plainDetail(message: string): string {
+  return message.replace(/(?:[a-z][\w$]*\.)+[\w$]*(?:Exception|Error)\b.*/s, (raw) => (/time(d\s?)?out/i.test(raw) ? '시간 초과' : '연결 실패'))
+}

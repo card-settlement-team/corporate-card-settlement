@@ -1,5 +1,5 @@
 import { CheckCircleFilled, ClockCircleOutlined, CloudUploadOutlined, SyncOutlined } from '@ant-design/icons'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Card, Col, Empty, Flex, Row, Segmented, Table, Tooltip, Typography } from 'antd'
 import type { TableProps } from 'antd'
 import dayjs from 'dayjs'
@@ -13,6 +13,7 @@ import { PageHeader } from '../../components/PageHeader'
 import { StatCard } from '../../components/StatCard'
 import { StatusTag } from '../../components/StatusTag'
 import { OUTBOX_STATUS } from '../../lib/codes'
+import { plainDetail } from '../../lib/errors'
 import { formatDateTime, formatDateTimeSec } from '../../lib/format'
 import { POLL_FAST_MS } from '../../lib/polling'
 
@@ -54,11 +55,6 @@ export function ErpOutboxPage() {
   const unsent = (pending.data?.totalCount ?? 0) + (retry.data?.totalCount ?? 0)
   const polling = unsent > 0
   const sent = useOutboxCount('SENT', polling)
-  // 마지막 건이 전송되어 폴링이 멈출 때 전송됨 건수를 한 번 더 맞춘다
-  const refetchSent = sent.refetch
-  useEffect(() => {
-    if (!polling) void refetchSent()
-  }, [polling, refetchSent])
 
   const query = { status: filter === 'ALL' ? undefined : filter, page, size: 20 }
   const list = useQuery({
@@ -66,6 +62,13 @@ export function ErpOutboxPage() {
     queryFn: () => getErpOutbox(query),
     refetchInterval: polling ? POLL_FAST_MS : false,
   })
+
+  // 건수를 따로 조회해서, 대기 → 재시도 대기로 바뀌는 순간 둘 다 0으로 보일 수 있다.
+  // 폴링을 멈추기 전에 한 번 더 조회해 남은 건이 있으면 이어 간다(전송됨 건수도 함께 맞춘다).
+  const queryClient = useQueryClient()
+  useEffect(() => {
+    if (!polling) void queryClient.invalidateQueries({ queryKey: erpKeys.all })
+  }, [polling, queryClient])
 
   const rows = list.data?.items ?? []
   const now = useNow(rows.some((r) => r.sendStatus === 'RETRY_WAIT'))
@@ -115,12 +118,12 @@ export function ErpOutboxPage() {
         v && r.sendStatus === 'SENT' ? (
           <Tooltip title="재전송 전 발생한 오류(전송 완료)">
             <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-              {v}
+              {plainDetail(v)}
             </Typography.Text>
           </Tooltip>
         ) : v ? (
           <Typography.Text type="danger" style={{ fontSize: 13 }}>
-            {v}
+            {plainDetail(v)}
           </Typography.Text>
         ) : (
           <Typography.Text type="secondary">-</Typography.Text>

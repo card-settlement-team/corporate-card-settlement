@@ -55,7 +55,7 @@ import { PageHeader } from '../../components/PageHeader'
 import { StatCard } from '../../components/StatCard'
 import { StatusTag } from '../../components/StatusTag'
 import { bankLabel, TRANSFER_EVENT, TRANSFER_STATUS } from '../../lib/codes'
-import { errorMessage } from '../../lib/errors'
+import { errorMessage, plainDetail } from '../../lib/errors'
 import { formatDateTime, formatDateTimeSec, formatMonth } from '../../lib/format'
 import { useIdempotencyKey } from '../../lib/idempotency'
 import { POLL_FAST_MS, POLL_SLOW_MS } from '../../lib/polling'
@@ -267,11 +267,6 @@ function PreviewCard({ preview, onExecute }: { preview: TransferPreview; onExecu
         showIcon
         style={{ marginBottom: 16 }}
         title={empty ? '해당 월 카드사 청구가 없어 이체할 대금이 없습니다.' : '마감이 확정되었습니다. 카드사 청구 총액으로 이체를 등록합니다.'}
-        description={
-          empty
-            ? undefined
-            : '등록 후 다른 재무 담당자가 승인하면 은행으로 이체됩니다.'
-        }
       />
       <PreviewTable preview={preview} />
     </Card>
@@ -732,7 +727,7 @@ function TransferDrawer({ transferNo, onClose }: { transferNo: string | null; on
                         {TRANSFER_STATUS[h.toStatus].label}
                         {h.bankResultCode ? ` · 은행 결과 ${h.bankResultCode}` : ''}
                       </div>
-                      {h.detailMessage && <div style={{ fontSize: 12, color: colors.muted }}>{h.detailMessage}</div>}
+                      {h.detailMessage && <div style={{ fontSize: 12, color: colors.muted }}>{plainDetail(h.detailMessage)}</div>}
                     </div>
                   ),
                 },

@@ -352,7 +352,7 @@ export function ClosingPage() {
                   columns={[
                     { title: '카드사', dataIndex: 'cardCompanyName' },
                     {
-                      title: '우리 전표',
+                      title: '장부 금액',
                       dataIndex: 'expectedAmount',
                       align: 'right',
                       render: (v: number) => <Money value={v} />,

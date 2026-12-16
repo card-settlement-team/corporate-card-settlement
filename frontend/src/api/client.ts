@@ -85,9 +85,12 @@ api.interceptors.response.use(
   },
 )
 
-/** 모의 서버 제어판 /sim/** 호출용. 토큰을 붙이지 않는다(배포 서버는 nginx 기본 인증). */
+/**
+ * 모의 서버 제어판 /sim/** 호출용. 토큰을 붙이지 않는다(배포 서버는 nginx 기본 인증).
+ * 브라우저 비밀번호 창이 떠 있는 동안에도 시간이 흘러, 입력 중에 취소되지 않게 30초로 둔다.
+ */
 export const simApi = axios.create({
-  timeout: 10_000,
+  timeout: 30_000,
   headers: { 'Content-Type': 'application/json' },
 })
 
