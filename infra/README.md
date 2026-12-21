@@ -1,191 +1,193 @@
-# 법인카드 정산 시스템 인프라 및 배포 가이드
+# infra
 
-Oracle 메인 DB, PostgreSQL 모의 서버 DB, 메인 백엔드(`backend`), 모의 카드사(`mock-card`), 모의 은행(`mock-bank`), Nginx HTTPS 리버스 프록시를 Docker Compose로 통합 실행·배포하기 위한 운영 가이드입니다.
+법인카드 정산·지급 시스템의 실행 환경. Docker Compose 서비스 구성, nginx 리버스 프록시, DB 초기화, 배포·백업·복구 스크립트, CI/CD를 다룸.
+시스템 전체 소개와 기본 실행 방법은 [루트 README](../README.md) 참고.
 
-> **CD 자동 배포 및 Ubuntu 운영 서버 초기 설정 가이드**: [infra/DEPLOYMENT_CD.md](./DEPLOYMENT_CD.md) 참고 (`deploy.sh`, GitHub Actions `deploy-cd`, 서버 사양 산정, GitHub Secrets, UFW/SSH/Certbot 설정)
+## 서비스 구성
 
----
+| 서비스 | 이미지 | 로컬 포트 | 메모리 제한 | 역할 |
+|---|---|---|---|---|
+| `oracle-db` | `gvenzl/oracle-free:23-slim-faststart` | 1521 | 3g | 메인 DB(`FREEPDB1`) |
+| `postgres-db` | `postgres:16-alpine` | 5432 | 512m | 모의 카드사, 은행, ERP의 DB(서버별로 DB와 계정 분리) |
+| `mock-card` | `./mock-card` 빌드 | 8081 | 512m | 모의 카드사 |
+| `mock-bank` | `./mock-bank` 빌드 | 8082 | 512m | 모의 은행 |
+| `mock-erp` | `./mock-erp` 빌드 | 8083 | 512m | 모의 ERP |
+| `db-migrate` | `./backend` 빌드(backend와 같은 이미지) | 없음 | 512m | 스키마 계정으로 Flyway 마이그레이션 후 종료 |
+| `backend` | `./backend` 빌드 | 8080 | 1536m | 메인 서버 |
+| `frontend` | `./frontend` 빌드 | 3000 | 128m | 화면 정적 파일 서빙 |
+| `nginx` | `./infra/nginx` 빌드 | 18080, 18443 | 128m | HTTPS 종료, 경로별 프록시, 제어판 기본 인증 |
 
-## 1. 최초 서버 환경 설정 및 요구 버전
-- **OS**: Linux (`amd64` / `arm64`), macOS (Apple Silicon / Intel), Windows (WSL2 + Docker Desktop)
-- **Docker Engine**: `24.0+`
-- **Docker Compose**: **`v2.24.4+`** (`docker-compose.prod.yml`의 `!reset`, `!override` 문법 지원 필수; 검증 환경 `v5.3.1`)
-- **로컬 빌드용 JDK (선택)**: Java 17 (`backend`, `mock-*` Gradle 8.14.3 빌드 시 사용)
-- **방화벽 (운영 서버)**: 인바운드 TCP `80`, `443`만 허용 (`1521`, `5432`, `8080`, `8081`, `8082` 외부 차단)
+- 로컬에서는 모든 포트를 `127.0.0.1`에만 바인딩함. 포트 번호는 `.env`에서 변경 가능
+- 배포에서는 `docker-compose.prod.yml`이 모든 서비스의 포트를 `!reset`으로 지우고 nginx만 80, 443으로 공개. 이 문법 때문에 Docker Compose v2.24.4 이상 필요
+- 기동 순서는 `oracle-db`가 healthy가 되면 `db-migrate`, `db-migrate`가 성공 종료하면 `backend`. 모의 서버 3개는 `postgres-db`가 healthy가 된 뒤 뜨고, `backend`는 모의 서버가 시작된 뒤 뜸
+- 모든 컨테이너에 `TZ=Asia/Seoul`을 지정해 DB 시각과 서버 시각을 맞춤. JVM 컨테이너(`backend`, `db-migrate`, 모의 서버 3개)는 `-XX:MaxRAMPercentage=75`로 힙을 메모리 제한의 75%까지 사용
+- 데이터는 named volume `oracle_data`, `mock_postgres_data`에 저장. `docker compose down`은 데이터를 유지하고, `down -v`는 삭제
 
-버전 확인:
-```bash
-docker --version
-docker compose version
+## 폴더 구조
+
+```
+infra/
+├── nginx/
+│   ├── Dockerfile                  nginx 1.27 alpine + htpasswd, openssl, envsubst
+│   ├── default.conf.template       경로별 라우팅, TLS, 보안 헤더
+│   └── entrypoint.sh               기본 인증 파일과 자체 서명 인증서 생성 후 nginx 실행
+├── oracle/init/01-init-accounts.sh     CCS_OWNER, CCS_APP 계정 생성
+├── postgres/init/01-init-mock-dbs.sh   모의 서버별 DB와 계정 생성
+├── scripts/
+│   ├── deploy.sh                   배포, 헬스체크, 실패 시 롤백
+│   ├── backup-db.sh                Oracle, PostgreSQL 백업
+│   ├── restore-db.sh               백업 복구
+│   └── healthcheck-diagnose.sh     전체 서비스 상태 진단
+└── *.md                            배포, 운영, Testcontainers, 시연 상세 문서
 ```
 
----
+## 환경변수
 
-## 2. 환경변수 설정 및 `JWT_SECRET` 생성
+루트의 `.env.example`을 `.env`로 복사해 사용. `.env`는 Git에 올리지 않음.
 
-1. 템플릿을 복사해 `.env` 파일을 생성합니다 (`.env`는 `.gitignore`로 Git 추적 제외).
-   ```bash
-   cp .env.example .env
-   chmod 600 .env
-   ```
-2. 강력한 `JWT_SECRET` 및 비밀번호를 생성해 `.env`의 모든 `change_me_*` 값을 교체합니다.
-   ```bash
-   # JWT_SECRET 생성 (최소 32바이트 이상 랜덤 문자열)
-   openssl rand -base64 48
+| 구분 | 변수 |
+|---|---|
+| 필수 값 | `JWT_SECRET`, `ORACLE_PASSWORD`, `DB_OWNER_PASSWORD`, `DB_APP_PASSWORD`, `POSTGRES_SUPERUSER_PASSWORD`, `MOCK_CARD_DB_PASSWORD`, `MOCK_BANK_DB_PASSWORD`, `MOCK_ERP_DB_PASSWORD`, `POSTGRES_SUPERUSER`, `SIM_BASIC_AUTH_USER`, `SIM_BASIC_AUTH_PASSWORD` |
+| 계정, DB 이름(기본값 있음) | `DB_OWNER_USER`, `DB_APP_USER`, `MOCK_*_DB`, `MOCK_*_DB_USER` |
+| 로컬 포트 | `ORACLE_PORT`, `POSTGRES_PORT`, `MOCK_CARD_PORT`, `MOCK_BANK_PORT`, `MOCK_ERP_PORT`, `BACKEND_PORT`, `FRONTEND_PORT`, `NGINX_HTTP_PORT`, `NGINX_HTTPS_PORT` |
+| nginx | `NGINX_SERVER_NAME`, `BACKEND_UPSTREAM`, `FRONTEND_UPSTREAM` |
 
-   # DB / Basic Auth 비밀번호 생성 예시
-   openssl rand -base64 24
-   ```
-3. 필수 설정 변수:
-   - `JWT_SECRET`: 메인 백엔드 JWT 서명 키
-   - `ORACLE_PASSWORD`, `DB_OWNER_PASSWORD`, `DB_APP_PASSWORD`: Oracle 시스템 및 `CCS_OWNER`/`CCS_APP` 비밀번호
-   - `POSTGRES_SUPERUSER_PASSWORD`, `MOCK_CARD_DB_PASSWORD`, `MOCK_BANK_DB_PASSWORD`, `MOCK_ERP_DB_PASSWORD`: PostgreSQL 슈퍼유저 및 기관별 DB 비밀번호
-   - `SIM_BASIC_AUTH_USER`, `SIM_BASIC_AUTH_PASSWORD`: Nginx `/sim/**` 제어판 Basic Auth 계정 (컨테이너 기동 시 `.htpasswd`로 동적 생성되며 이미지/로그에 남지 않음)
+- 필수 값이 비어 있으면 Compose가 실행 전에 오류로 중단함(`${VAR:?}`)
+- `change_me_`로 시작하는 예시 값은 로컬에서는 그대로 동작하지만, `deploy.sh`는 이 값이 남아 있으면 배포를 거부함
+- `DB_OWNER_PASSWORD`, `DB_APP_PASSWORD`에는 큰따옴표(`"`)와 줄바꿈을 쓸 수 없음(Oracle 초기화 스크립트에서 검사)
+- 임의 값 생성 예시는 `openssl rand -base64 48`(JWT_SECRET), `openssl rand -base64 24`(비밀번호)
 
----
+## nginx
 
-## 3. HTTPS 인증서 설정 및 갱신
+| 경로 | 처리 |
+|---|---|
+| `/api/**` | `backend:8080`으로 프록시(응답 대기 30초) |
+| `/sim/card/**`, `/sim/bank/**`, `/sim/erp/**` | 기본 인증 후 각 모의 서버의 `/sim/**`로 프록시 |
+| 그 밖의 `/sim/**` | 기본 인증 후 404 |
+| `/actuator/**` | 403 |
+| 모의 서버 업무 API(`/transactions`, `/bills`, `/transfers`, `/journals` 등) | 403. 메인 서버만 내부망에서 호출 |
+| `/healthz` | 200 `OK`(배포 헬스체크용) |
+| 그 외 | `frontend:80`으로 프록시 |
 
-- **로컬 개발**: `/etc/nginx/certs/server.crt`, `server.key`가 마운트되지 않으면 `infra/nginx/entrypoint.sh`가 컨테이너 기동 시 자체 서명 인증서를 자동 생성합니다.
-- **운영 배포**: 도메인용 TLS 인증서(Let's Encrypt 등)를 호스트에 배치하고 Nginx 서비스에 읽기 전용 볼륨으로 마운트합니다.
-  ```yaml
-  # docker-compose.override.yml 등 운영 마운트 예시
-  services:
-    nginx:
-      volumes:
-        - /etc/letsencrypt/live/<DOMAIN>/fullchain.pem:/etc/nginx/certs/server.crt:ro
-        - /etc/letsencrypt/live/<DOMAIN>/privkey.pem:/etc/nginx/certs/server.key:ro
-  ```
-- **무중단 인증서 갱신**:
-  ```bash
-  sudo certbot renew --quiet
-  docker compose -f docker-compose.yml -f docker-compose.prod.yml exec nginx nginx -t
-  docker compose -f docker-compose.yml -f docker-compose.prod.yml exec nginx nginx -s reload
-  ```
+- HTTP 요청은 HTTPS로 301 이동. 로컬은 `https://localhost:18443`처럼 포트를 붙이고, 배포(443)는 포트를 생략
+- TLS 1.2, 1.3만 허용하고 HSTS, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` 헤더를 붙임
+- 기본 인증 파일은 컨테이너 시작 시 `.env` 값으로 만들고(bcrypt), 이미지와 로그에 남기지 않음. 모의 서버로 넘길 때는 `Authorization` 헤더를 지움
+- 업스트림 주소를 변수와 Docker 내장 DNS(`127.0.0.11`)로 해석해, 일부 서비스가 아직 뜨지 않았어도 nginx가 기동됨
+- 인증서가 마운트되지 않으면 시작 시 자체 서명 인증서를 생성. 배포 서버는 Let's Encrypt 인증서를 Git에 올리지 않는 `docker-compose.override.yml`로 마운트(방법은 [DEPLOYMENT_CD.md](DEPLOYMENT_CD.md))
 
----
+## DB 초기화와 계정
 
-## 4. 실행 명령어 (로컬 vs 배포)
+- 초기화 스크립트는 볼륨이 비어 있는 첫 기동 때만 실행됨. 이후 `.env`의 비밀번호를 바꿔도 DB 계정에는 반영되지 않으므로, 처음부터 다시 만들려면 `docker compose down -v`로 볼륨을 지워야 함
+- Oracle은 스키마 소유 계정 `CCS_OWNER`(테이블, 시퀀스, 뷰 생성 권한)와 앱 계정 `CCS_APP`(접속 권한만)을 만듦. 테이블과 앱 계정 권한은 `db-migrate`가 Flyway(V1, V2)로 생성. 기록 테이블에 SELECT, INSERT만 허용하는 권한 설계는 [backend README](../backend/README.md#db와-마이그레이션) 참고
+- `CCS_OWNER` 비밀번호는 `oracle-db`와 `db-migrate`에만 전달하고, `backend`는 `CCS_APP`으로만 접속
+- PostgreSQL은 모의 서버마다 DB와 계정을 따로 만들고, 각 DB의 PUBLIC 권한을 회수해 다른 모의 서버의 DB에 접근하지 못하게 함. 테이블은 모의 서버가 기동 시 각자 Flyway로 생성
 
-### 로컬 개발 환경 (모든 포트 `127.0.0.1` 전용 바인딩)
-```bash
-# 설정 검증
-docker compose config
-
-# 전체 빌드 및 기동
-docker compose up -d --build --wait
-```
-- 로컬 기본 바인딩: Oracle `127.0.0.1:1521`, PostgreSQL `127.0.0.1:5432`, Backend `127.0.0.1:8080`, Mock Card `127.0.0.1:8081`, Mock Bank `127.0.0.1:8082`, Nginx HTTP `127.0.0.1:18080` → HTTPS `127.0.0.1:18443`
-
-### 배포 환경 (`nginx` `80`/`443`만 외부 노출)
-```bash
-# 배포 포트 노출 검증 (nginx 80, 443 외 포트 0개 확인)
-docker compose -f docker-compose.yml -f docker-compose.prod.yml config
-
-# 전체 빌드 및 기동
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build --wait
-```
-
----
-
-## 5. 컨테이너 상태·로그 확인 및 보안 경로 정책
+## 로컬 실행
 
 ```bash
-# 상태 및 헬스체크 확인
-docker compose ps
-
-# 서비스별 실시간 로그 확인
-docker compose logs -f backend
-docker compose logs -f mock-card mock-bank nginx
+cp .env.example .env
+docker compose up -d --build
+docker compose ps -a              # db-migrate는 Exited (0), 나머지는 running이면 정상
+docker compose logs -f backend    # 서비스별 로그
 ```
 
-### Nginx 라우팅 및 보안 요약
-- **HTTP → HTTPS**: `80` 요청은 모두 `301` HTTPS 리다이렉트 (로컬은 `NGINX_HTTPS_PORT` 포트 포함, 배포 `443`은 포트 생략)
-- **`/api/**`**: `http://backend:8080` (Docker 내부 DNS)
-- **`/sim/card/**`**: Basic Auth 필수 → `http://mock-card:8081/sim/**`
-- **`/sim/bank/**`**: Basic Auth 필수 → `http://mock-bank:8082/sim/**`
-- **`/sim/erp/**`**: Basic Auth 필수 → `http://mock-erp:8083/sim/**` (`IF-SIM-001` 모드 제어, `IF-SIM-005` 수신 전표 조회)
-- **외부 차단 (`403`)**: `/actuator/**`, `/mock-card/**`, `/mock-bank/**`, `/mock-erp/**`, `/transactions`, `/bills`, `/transfers`, `/journals`
+- 접속 주소는 `https://localhost:18443`. 자체 서명 인증서라 브라우저 경고가 뜸. 3000번 포트의 `frontend`는 정적 파일만 서빙하고 `/api`를 프록시하지 않으므로 화면은 nginx 주소로 접속
+- 서비스 하나만 다시 띄울 때는 `docker compose up -d --build backend`. `--no-deps`를 붙이면 `db-migrate`가 실행되지 않아 새 마이그레이션이 반영되지 않음
+- 설정 검증은 `docker compose config --quiet`, 배포 조합 검증은 `docker compose -f docker-compose.yml -f docker-compose.prod.yml config --quiet`
 
----
+## 배포
 
-## 6. 장애 발생 시 대응
+GitHub Actions의 `deploy-cd` 워크플로를 수동으로 실행하면, 서버에 SSH로 접속해 `infra/scripts/deploy.sh`를 실행함.
 
-1. **초기화 스크립트 실패**: `docker compose logs oracle-db postgres-db`로 원인(환경변수 누락, Oracle 비밀번호 내 `"` 포함 등) 확인 후 수정. 초기 빈 볼륨 상태에 한해 해당 서비스 볼륨만 재생성.
-2. **로컬 포트 충돌 (`address already in use`)**: `.env`의 `ORACLE_PORT`, `POSTGRES_PORT`, `NGINX_HTTP_PORT`, `NGINX_HTTPS_PORT`를 비어 있는 포트로 변경.
-3. **DB 마이그레이션 실패**: `db-migrate`가 실패하면 `backend`가 뜨지 않음. `oracle-db`가 `healthy`인지 및 `DB_OWNER_USER`/`DB_OWNER_PASSWORD` 일치 여부 확인 (`docker compose logs db-migrate`).
-4. **Nginx 설정 오류**: `docker compose exec nginx nginx -t`로 문법 검증.
+| 입력 | 기본값 | 설명 |
+|---|---|---|
+| `environment` | `staging` | 배포 대상(`staging`, `production`). GitHub Environment 이름 |
+| `target_ref` | `develop` | 배포할 브랜치, 태그, 커밋 |
+| `dry_run` | `true` | 실제 변경 없이 점검과 실행 계획만 확인 |
+| `health_timeout` | `180` | 헬스체크 최대 대기 시간(초) |
 
----
+### 워크플로 단계
 
-## 7. 데이터 유지, 백업, 재시작, 업데이트 및 롤백
+1. 입력값과 필수 Secrets 형식 검증
+2. Lightsail 인스턴스가 설정된 경우 현재 러너 IP(`/32`)만 SSH 포트에 임시로 열고, SSH 연결을 최대 5회(10초 간격) 시도
+3. 서버에서 대상 ref의 최신 `deploy.sh`를 꺼내 실행
+4. 성공, 실패와 관계없이 임시로 연 SSH 규칙을 제거
 
-### 데이터 유지 및 백업
-- 데이터는 Named Volume(`oracle_data`, `mock_postgres_data`)에 영속 저장됩니다.
-- **절대 `docker compose down -v`를 운영/데이터 보유 환경에서 실행하지 마세요.**
-```bash
-# PostgreSQL 모의 DB 전체 논리 백업
-docker compose exec -T postgres-db sh -c 'pg_dumpall -U "$POSTGRES_USER"' > backup_mock_pg_$(date +%Y%m%d_%H%M%S).sql
+같은 환경의 배포는 동시에 하나만 실행되도록 `concurrency`로 묶음.
 
-# Oracle FREEPDB1 볼륨 스냅샷(컨테이너 정지 후 tar 백업 예시)
-docker compose stop oracle-db
-docker run --rm -v corporate-card-settlement_oracle_data:/data -v "$(pwd)":/backup alpine \
-  tar czf /backup/oracle_data_$(date +%Y%m%d_%H%M%S).tar.gz -C /data .
-docker compose start oracle-db
-```
+### `deploy.sh` 단계
 
-### 서비스 재시작
-```bash
-# 개별 서비스 재시작 (데이터 유지)
-docker compose restart backend
-docker compose restart mock-card mock-bank
+1. 사전 점검. `.env` 존재, `change_me_` 값 미잔존, 추적 파일에 커밋하지 않은 변경 없음
+2. 현재 커밋을 기록하고 앱 이미지에 `:rollback` 태그를 붙임
+3. 대상 ref 체크아웃, Compose 설정 검증, 이미지 빌드
+4. 배포 전 DB 백업(`backup-db.sh`). 백업 중에는 앱 서비스와 Oracle이 잠시 멈춤. 첫 배포처럼 `oracle-db` 컨테이너가 없으면 생략
+5. DB 컨테이너는 다시 만들지 않고 앱 서비스만 교체. `backend`를 올릴 때 `db-migrate`가 먼저 실행됨
+6. 헬스체크. nginx `/healthz`(TLS), 메인 서버와 모의 서버의 `/actuator/health` UP, 프론트엔드 `/healthz`와 `/login`
+7. 헬스체크가 실패하면 `:rollback` 이미지와 직전 정상 커밋으로 앱을 되돌림. DB는 되돌리지 않고 마지막 백업 경로를 출력하므로, 마이그레이션이 원인이면 `restore-db.sh`로 직접 복구
 
-# 컨테이너만 내리기 (볼륨 유지)
-docker compose down
-```
+- 3, 4단계(빌드, 백업)에서 실패하면 운영 중인 컨테이너를 건드리지 않고 중단
+- 서버에서 직접 실행할 때 쓰는 옵션은 `--ref`, `--health-timeout`, `--skip-git`, `--dry-run`, `--rollback-only`(직전 정상 상태로 수동 롤백)
 
-### 업데이트 및 롤백
-```bash
-# 1. 업데이트 (특정 서비스만 무중단 재빌드/교체)
-git pull origin develop
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build --no-deps backend
+### GitHub 설정
 
-# 2. 롤백 (직전 정상 커밋으로 복귀 후 재빌드)
-git checkout <PREVIOUS_GOOD_COMMIT>
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build --no-deps backend
-```
+| 구분 | 이름 |
+|---|---|
+| Secrets(필수) | `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_PATH`, `DEPLOY_SSH_KNOWN_HOSTS` |
+| Secrets(선택) | `DEPLOY_PORT`, `AWS_LIGHTSAIL_ACCESS_KEY_ID`, `AWS_LIGHTSAIL_SECRET_ACCESS_KEY` |
+| Variables(선택) | `LIGHTSAIL_INSTANCE_NAME`(설정 시 SSH 임시 개방 사용), `AWS_DEPLOY_REGION`(기본값 `ap-southeast-2`) |
 
----
+- AWS 키는 Lightsail 방화벽 조회, 변경 권한 2개(`GetInstancePortStates`, `PutInstancePublicPorts`)만 가진 배포 전용 IAM 사용자 키
+- 서버 초기 설정(Docker, 방화벽, SSH, 인증서)은 [DEPLOYMENT_CD.md](DEPLOYMENT_CD.md) 참고
 
-## 8. 발표 시연용 API 호출 예시
+## 백업과 복구
 
-*(로컬 자체 서명 인증서 기준 `-k` 옵션 사용, 운영 인증서에서는 `-k` 제거)*
+| 스크립트 | 하는 일 |
+|---|---|
+| `backup-db.sh` | 쓰기 서비스(backend, 모의 서버)를 잠시 멈추고 PostgreSQL은 `pg_dumpall`(.sql.gz), Oracle은 컨테이너를 멈춘 뒤 볼륨을 tar.gz로 저장. 테이블별 행 수 manifest와 SHA-256 파일을 함께 만들고, 끝나면 원래 실행 중이던 서비스만 다시 띄움 |
+| `restore-db.sh` | `--confirm` 없이는 덮어쓰지 않음. 체크섬 확인 후 복구하고, 복구 뒤 `flyway_schema_history`와 manifest 행 수를 대조 |
+| `healthcheck-diagnose.sh` | 컨테이너 상태, 각 서비스 헬스체크, 디스크 사용률, `.env` 권한(600)과 예시 비밀번호 잔존을 점검하고 실패한 서비스의 최근 로그를 출력. 장애 시 종료 코드 1 |
 
 ```bash
-export SIM_URL="https://127.0.0.1:18443"
-export SIM_AUTH="<SIM_BASIC_AUTH_USER>:<SIM_BASIC_AUTH_PASSWORD>"
-
-# 1. 카드 목록 조회 (IF-SIM-003)
-curl -ksS -u "$SIM_AUTH" "$SIM_URL/sim/card/cards?cardCompanyCode=C01"
-
-# 2. 카드 승인 거래 발생 (IF-SIM-002)
-curl -ksS -u "$SIM_AUTH" -X POST "$SIM_URL/sim/card/transactions" \
-  -H "Content-Type: application/json" \
-  -d '{"transactionType":"APPROVAL","cardCompanyCode":"C01","cardRefNo":"C01-0000000001","totalAmount":55000,"merchantName":"시연가맹점"}'
-
-# 3. 백엔드 카드 내역 즉시 수신 (Nginx /api/** 경유)
-curl -ksS -X POST "$SIM_URL/api/admin/card-transactions/collect"
-
-# 4. 카드사 청구 불일치 시연 (WRONG_BILL) 및 복구
-curl -ksS -u "$SIM_AUTH" -X POST "$SIM_URL/sim/card/mode" \
-  -H "Content-Type: application/json" \
-  -d '{"mode":"WRONG_BILL","diffAmount":10000,"targetCardCompanyCode":"C01"}'
-curl -ksS -u "$SIM_AUTH" -X POST "$SIM_URL/sim/card/mode" \
-  -H "Content-Type: application/json" -d '{"mode":"NORMAL"}'
-
-# 5. 은행 무응답 시연 (NO_RESPONSE) 및 복구
-curl -ksS -u "$SIM_AUTH" -X POST "$SIM_URL/sim/bank/mode" \
-  -H "Content-Type: application/json" -d '{"mode":"NO_RESPONSE","delayMs":5000}'
-curl -ksS -u "$SIM_AUTH" -X POST "$SIM_URL/sim/bank/mode" \
-  -H "Content-Type: application/json" -d '{"mode":"NORMAL"}'
+./infra/scripts/backup-db.sh --backup-dir /var/backups/card-settlement
+./infra/scripts/restore-db.sh --confirm \
+  --postgres-backup /var/backups/card-settlement/postgres_YYYYMMDD_HHMMSS.sql.gz \
+  --oracle-backup /var/backups/card-settlement/oracle_data_YYYYMMDD_HHMMSS.tar.gz
+./infra/scripts/healthcheck-diagnose.sh --log-tail 50
 ```
+
+- 백업 기본 위치는 `/var/tmp/card-settlement-backups`, 보관 기간은 7일(`--retention-days`). 배포 전 백업은 `/var/backups/card-settlement`에 저장
+- 세 스크립트는 기본으로 `docker-compose.prod.yml`을 함께 읽음. 로컬에서 백업이나 복구를 할 때는 `USE_PROD_COMPOSE=false ./infra/scripts/backup-db.sh`처럼 붙여야, 서비스를 다시 띄울 때 배포용 설정(포트 제거)으로 바뀌지 않음
+- 앱은 롤백해도 DB는 자동으로 되돌리지 않음. 복구 판단 기준은 [OPS_RUNBOOK_AND_SECURITY.md](OPS_RUNBOOK_AND_SECURITY.md) 참고
+
+## 문제 해결
+
+| 증상 | 확인할 것 |
+|---|---|
+| `docker compose up`이 `... is required`로 바로 실패 | `.env`가 없거나 필수 값이 비어 있음 |
+| `oracle-db`가 healthy가 되지 않음 | 첫 기동은 DB 초기화로 시간이 걸림. `docker compose logs oracle-db`에서 초기화 스크립트 오류 확인 |
+| `db-migrate`가 실패해 `backend`가 뜨지 않음 | `docker compose logs db-migrate` 확인. 볼륨을 만든 뒤 `.env`의 `DB_OWNER_PASSWORD`를 바꿨다면 DB 계정 비밀번호와 달라져 접속이 실패함 |
+| `address already in use` | `.env`에서 해당 포트 변수를 비어 있는 포트로 변경 |
+| nginx 설정을 고쳤는데 반영되지 않음 | 템플릿은 이미지에 들어가므로 `docker compose up -d --build nginx`로 다시 빌드. 문법은 `docker compose exec nginx nginx -t`로 확인 |
+| 배포 후 상태 점검 | `./infra/scripts/healthcheck-diagnose.sh --log-tail 50` |
+
+## CI
+
+| 워크플로 | 실행 조건 | 검증 내용 |
+|---|---|---|
+| `backend-ci` | develop, main 대상 PR, develop push | 모의 서버 이미지 3개를 빌드한 뒤 `./gradlew build`(Testcontainers 테스트 포함) |
+| `mock-card-ci`, `mock-bank-ci`, `mock-erp-ci` | 해당 폴더가 바뀐 develop, main 대상 PR과 develop push | `./gradlew clean build`(Testcontainers PostgreSQL), Docker 이미지 빌드 |
+| `frontend-ci` | `frontend/`가 바뀐 develop, main 대상 PR과 push | 린트, 타입 검사, 배포 빌드, Docker 빌드, 이미지에 MSW 파일이 없는지 확인 |
+| `deploy-cd` | 수동 실행 | 위 배포 절차 |
+
+## 리소스 실측
+
+AWS Lightsail Staging 서버(4 vCPU, 16 GiB)에서 ERP 정상, 장애 복구, 반대 분개 흐름을 실행했을 때 컨테이너 8개의 메모리 합계는 약 3.04 GiB. 가장 많이 쓰는 `oracle-db`가 제한 3g의 약 71%, 나머지는 모두 40% 미만. 서버 사양 산정은 [DEPLOYMENT_CD.md](DEPLOYMENT_CD.md) 참고.
+
+## 상세 문서
+
+| 문서 | 내용 |
+|---|---|
+| [DEPLOYMENT_CD.md](DEPLOYMENT_CD.md) | 서버 사양, Ubuntu 초기 설정, 방화벽, GitHub Secrets, 인증서 발급과 갱신 |
+| [OPS_RUNBOOK_AND_SECURITY.md](OPS_RUNBOOK_AND_SECURITY.md) | 운영 점검, 정기 백업 등록, 배포 실패 시 DB 복구 판단 |
+| [TESTCONTAINERS_GUIDE.md](TESTCONTAINERS_GUIDE.md) | 모의 서버 컨테이너 테스트 구성 가이드. 실제 구현은 `backend/src/test/java/com/cardsettlement/support/MockServerTestSupport.java` |
+| [DEMO_SCENARIO.md](DEMO_SCENARIO.md) | 시연 순서와 장애 시나리오 |
