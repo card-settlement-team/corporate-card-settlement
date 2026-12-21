@@ -1,29 +1,28 @@
 # 운영·Staging 서버 구축·배포 최종 런북 및 보안 체크리스트
 
-이 문서는 **Staging 후보 서버(AWS Lightsail 서울 리전 `ap-northeast-2`, Ubuntu 24.04 LTS, x86-64, 4 vCPU, RAM 16GB, SSD 320GB)** 기준으로 8개 컨테이너(`oracle-db`, `postgres-db`, `mock-card`, `mock-bank`, `mock-erp`, `backend`, `frontend`, `nginx`)를 구축·배포·백업·운영하는 최종 명령어와 보안 체크리스트를 정리합니다.
-
-> **비용·생성 안내**: 실제 AWS Lightsail 인스턴스 생성 및 유료 결제는 팀 최종 승인 이후 진행합니다.
+이 문서는 **AWS Lightsail Staging 서버(`ap-southeast-2`, Ubuntu 24.04 LTS, x86-64, 4 vCPU, RAM 16GB, SSD 320GB)** 기준으로 8개 상시 컨테이너(`oracle-db`, `postgres-db`, `mock-card`, `mock-bank`, `mock-erp`, `backend`, `frontend`, `nginx`)와 일회성 `db-migrate` 컨테이너를 구축·배포·백업·운영하는 명령어와 보안 체크리스트를 정리합니다.
 
 ---
 
-## 1. Staging 후보 서버 사양 및 8개 컨테이너 리소스 배치
+## 1. Staging 서버 사양 및 컨테이너 리소스 배치
 
-| 항목 | Staging 후보 사양 | 비고 |
+| 항목 | Staging 서버 사양 | 비고 |
 | --- | --- | --- |
-| **클라우드 / 리전** | AWS Lightsail / 서울 (`ap-northeast-2`) | 고정 IP(Static IP) 연결 권장 |
+| **클라우드 / 리전** | AWS Lightsail / 시드니 (`ap-southeast-2`) | 고정 IP(Static IP) 연결 |
 | **OS / 아키텍처** | Ubuntu 24.04 LTS / `x86_64` (amd64) | `gvenzl/oracle-free:23-slim-faststart` 네이티브 실행 |
 | **CPU / RAM / SSD** | 4 vCPU / 16GB RAM / 320GB SSD | 8개 컨테이너 동시 기동 및 Gradle/Vite 빌드 여유 확보 |
-| **권장 Swap** | 4GB ~ 8GB (`/swapfile`) | 동시 Docker 이미지 빌드 시 메모리 스파이크(OOM) 방지 |
+| **Swap** | 4GB (`/swapfile`) | 동시 Docker 이미지 빌드 시 메모리 스파이크(OOM) 방지 |
 
-### 기동 대상 8개 컨테이너
+### 기동 대상 컨테이너 (상시 8개 + 일회성 1개)
 1. `oracle-db` (메인 업무 DB, `FREEPDB1`)
 2. `postgres-db` (모의 서버 공용 DB — `mock_card`, `mock_bank`, `mock_erp` DB·계정 분리)
-3. `mock-card` (`8081`, 내부 전용)
-4. `mock-bank` (`8082`, 내부 전용)
-5. `mock-erp` (`8083`, 내부 전용)
-6. `backend` (`8080`, 내부 전용)
-7. `frontend` (`80`, 내부 전용)
-8. `nginx` (**유일한 외부 노출 포트 `80`, `443`**)
+3. `db-migrate` (**일회성 Flyway 마이그레이션**, `CCS_OWNER` 전용 — 성공 종료(`Exited 0`) 후 `backend` 기동)
+4. `mock-card` (`8081`, 내부 전용)
+5. `mock-bank` (`8082`, 내부 전용)
+6. `mock-erp` (`8083`, 내부 전용)
+7. `backend` (`8080`, 내부 전용, `CCS_APP` 전용 — `DB_OWNER_*` 미주입)
+8. `frontend` (`80`, 내부 전용)
+9. `nginx` (**유일한 외부 노출 포트 `80`, `443`**)
 
 ---
 
@@ -117,15 +116,24 @@ services:
       - /etc/letsencrypt/live/<YOUR_DOMAIN>/privkey.pem:/etc/nginx/certs/server.key:ro
 EOF
 
-# Certbot 자동 갱신 시 Nginx 무중단 리로드 훅
-sudo tee /etc/letsencrypt/renewal-hooks/deploy/reload-card-settlement-nginx.sh > /dev/null <<'EOF'
+# Certbot standalone 자동 갱신용 pre/post hook (갱신 전 nginx 중지 -> 갱신 후 nginx 컨테이너 재생성)
+# ※ 갱신 실패 시에도 post-hook이 실행되어 nginx 복구를 보장하며, 단일 파일 symlink 마운트에 새 인증서 inode가 반영됨
+sudo tee /etc/letsencrypt/renewal-hooks/pre/stop-card-settlement-nginx.sh > /dev/null <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 cd /opt/corporate-card-settlement
-docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.override.yml exec -T nginx nginx -t
-docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.override.yml exec -T nginx nginx -s reload
+docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.override.yml stop nginx
 EOF
-sudo chmod +x /etc/letsencrypt/renewal-hooks/deploy/reload-card-settlement-nginx.sh
+
+sudo tee /etc/letsencrypt/renewal-hooks/post/start-card-settlement-nginx.sh > /dev/null <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+cd /opt/corporate-card-settlement
+docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.override.yml up -d --no-build --no-deps --force-recreate nginx
+EOF
+
+sudo chmod 755 /etc/letsencrypt/renewal-hooks/pre/stop-card-settlement-nginx.sh \
+               /etc/letsencrypt/renewal-hooks/post/start-card-settlement-nginx.sh
 sudo certbot renew --dry-run
 ```
 
@@ -174,6 +182,9 @@ sudo install -d -m 700 -o deploy -g deploy /var/backups/card-settlement
   | `DEPLOY_SSH_KEY` | 필수 | `deploy` 계정 접속용 Ed25519 개인키 전문 |
   | `DEPLOY_PATH` | 필수 | `/opt/corporate-card-settlement` (`..` 없는 절대 경로) |
   | `DEPLOY_SSH_KNOWN_HOSTS` | 필수 | `ssh-keyscan -p 22 -t ed25519 <HOST>` 결과 (사전에 `ssh-keygen -lf` 지문 대조 필수) |
+  | `AWS_LIGHTSAIL_ACCESS_KEY_ID` | 선택 | Lightsail 임시 SSH 방화벽 개방·정리용 최소 권한 IAM 액세스 키 ID |
+  | `AWS_LIGHTSAIL_SECRET_ACCESS_KEY` | 선택 | 위 최소 권한 IAM 사용자의 시크릿 액세스 키 |
+- **Environment Variables** (Lightsail 임시 방화벽 사용 시): `AWS_DEPLOY_REGION`, `LIGHTSAIL_INSTANCE_NAME`
 
 ### 3-2. `deploy-cd` 수동 실행 명령어 (`gh` CLI)
 ```bash
@@ -192,9 +203,9 @@ gh workflow run deploy.yml --ref develop \
   -f health_timeout=240
 ```
 
-### 3-3. ERP DB 백업·복구 포함 여부 확인
-- **`infra/scripts/backup-db.sh`**: `pg_dumpall --clean --if-exists`로 실행되므로 **`mock_card`, `mock_bank`, `mock_erp` 3개 DB와 전용 계정이 모두 포함**됩니다. 백업 시작 전 쓰기 서비스(`backend`, `mock-card`, `mock-bank`, `mock-erp`)를 일시 중지해 두 DB 시점을 맞추고, 테이블별 행 수 `manifest_*.txt`를 함께 생성합니다.
-- **`infra/scripts/restore-db.sh`**: 복구 전 `backend`와 `mock-card`, `mock-bank`, `mock-erp` 3개 모의 서버를 모두 중지한 뒤 복구하며, `psql` 로그의 예상 외 `ERROR:` 검출 및 `flyway_schema_history`·매니페스트 행 수 대조 검증을 수행합니다.
+### 3-3. ERP DB 백업·복구 및 `db-migrate` 재기동 동작 확인
+- **`infra/scripts/backup-db.sh`**: `pg_dumpall --clean --if-exists`로 실행되므로 **`mock_card`, `mock_bank`, `mock_erp` 3개 DB와 전용 계정이 모두 포함**됩니다. 백업 시작 전 실행 중인 쓰기 서비스(`backend`, `mock-card`, `mock-bank`, `mock-erp`)를 일시 중지해 두 DB 시점을 맞추고, 테이블별 행 수 `manifest_*.txt`를 함께 생성합니다. 백업 완료 후에는 기존 실행 중이던 서비스만 `up -d --no-build --no-deps`로 복원하며, `backend` 재기동 전 `db-migrate`(`--exit-code-from db-migrate`)를 선행 실행합니다.
+- **`infra/scripts/restore-db.sh`**: 복구 전 `backend`와 `mock-card`, `mock-bank`, `mock-erp` 3개 모의 서버를 모두 중지한 뒤 복구하며, `psql` 로그의 예상 외 `ERROR:` 검출 및 `flyway_schema_history`·매니페스트 행 수 대조 검증을 수행한 뒤 `db-migrate` 성공 확인 후 기존 실행 서비스만 재기동합니다.
 
 ### 3-4. 배포 실패 시 DB 복구 판단
 Oracle은 DDL(`CREATE`/`ALTER`)이 실행 즉시 자동 커밋되므로, Flyway 마이그레이션이 중간에 실패하면 **앱 이미지 롤백과 DB 상태 복구는 별개**로 판단해야 합니다. (`deploy.sh`는 실패 시 앱 이미지만 직전 `:rollback` 스냅샷으로 되돌리고 `${DEPLOY_STATE_DIR}/last_backup` 경로를 경고로 출력합니다.)
@@ -248,7 +259,7 @@ Oracle은 DDL(`CREATE`/`ALTER`)이 실행 즉시 자동 커밋되므로, Flyway 
 - [ ] GitHub Environment(`production`)에 **Required reviewers** 수동 승인 규칙 활성화
 - [ ] `deploy-cd` 기본값 `dry_run=true` 유지
 - [ ] CD 전용 IAM 사용자(`ccs-cd-lightsail-fw`)는 `lightsail:GetInstancePortStates`, `lightsail:PutInstancePublicPorts` 2개 권한만 유지
-- [ ] **발표 종료 후 운영 정리**: CD 전용 IAM 사용자(`ccs-cd-lightsail-fw`)의 AWS 액세스 키 삭제(또는 비활성화) 및 GitHub Environment의 `AWS_LIGHTSAIL_ACCESS_KEY_ID`·`AWS_LIGHTSAIL_SECRET_ACCESS_KEY` 삭제
+- [ ] **서버 운영을 끝낼 때 운영 정리**: CD 전용 IAM 사용자(`ccs-cd-lightsail-fw`)의 AWS 액세스 키 삭제(또는 비활성화) 및 GitHub Environment의 `AWS_LIGHTSAIL_ACCESS_KEY_ID`·`AWS_LIGHTSAIL_SECRET_ACCESS_KEY` 삭제
 
 ### TLS, 인증 및 데이터 보호
 - [ ] `.env` 권한 `600`, Git 미추적, `change_me_*` 플레이스홀더 0건 확인 (`MOCK_ERP_DB_PASSWORD` 포함)
@@ -259,9 +270,9 @@ Oracle은 DDL(`CREATE`/`ALTER`)이 실행 즉시 자동 커밋되므로, Flyway 
 
 ---
 
-## 6. 발표 전 `develop → main` PR 생성 및 병합 절차 (사전 준비)
+## 6. `develop → main` 릴리스 PR 생성 및 병합 절차
 
-> **주의**: 모든 팀원 PR(백엔드 ERP 아웃박스 포함) 병합 및 12월 11일 최종 E2E 검증이 끝난 뒤 실행합니다.
+> **주의**: 모든 필수 CI 통과 및 E2E 검증이 끝난 뒤 실행합니다.
 
 1. **사전 점검**:
    ```bash
@@ -274,8 +285,8 @@ Oracle은 DDL(`CREATE`/`ALTER`)이 실행 즉시 자동 커밋되므로, Flyway 
    gh pr create \
      --base main \
      --head develop \
-     --title "release: 법인카드 정산 시스템 v1.0.0 발표 배포" \
-     --body "v0.0.14 명세 기준 전체 업무(결의·결재·예산·월마감·대사·이체 2인승인·ERP 연동·감사/잠금) 및 8개 컨테이너 운영 인프라 최종 통합 릴리스"
+     --title "release: 법인카드 정산 시스템 v1.0.0" \
+     --body "v0.0.14 명세 기준 전체 업무(결의·결재·예산·월마감·대사·이체 2인승인·ERP 아웃박스·감사/잠금) 및 8개 상시 컨테이너·db-migrate 운영 인프라 통합 릴리스"
    ```
 3. **최종 병합 및 태그 부여**:
    - 필수 CI 전체 통과 및 팀원 리뷰 승인 확인 후 `gh pr merge <PR_NUM> --merge` (브랜치 보호 우회 금지, `develop` 브랜치 삭제 금지)

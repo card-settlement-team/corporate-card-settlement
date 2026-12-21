@@ -8,6 +8,33 @@
 - **기술 스택**: Java 17, Spring Boot 3.5.16, Gradle 8.14.3, MyBatis 3.0.5, Flyway, PostgreSQL 16
 - **전용 DB / 계정**: `mock_erp` / `mock_erp`
 
+## 구현 API
+
+| 인터페이스 ID | 메서드 / 경로 | 설명 |
+|---|---|---|
+| `IF-ERP-001` | `POST /journals` | 회계 전표 수신 (`Idempotency-Key` = `entryNo` 멱등 보장, 중복 시 `Idempotent-Replayed: true` 및 `requestCount` 누적, `FAILURE` 모드 시 `503 ERP_UNAVAILABLE`) |
+| `IF-SIM-001` | `GET /sim/mode`, `POST /sim/mode` | 시뮬레이션 모드 조회·변경 (`NORMAL`, `FAILURE`, 재시작 시 `NORMAL` 초기화) |
+| `IF-SIM-005` | `GET /sim/journals?entryNo=` | 제어판용 ERP 수신 전표 목록 조회 (`entryNo`, `entryType`, `receivedAt`, `requestCount`) |
+| Health | `GET /actuator/health` | 서버 및 DB 상태 확인 |
+
+## Docker 이미지 빌드 및 실행
+
+```bash
+docker build -t card-settlement/mock-erp:local ./mock-erp
+
+set -a && source .env && set +a
+docker run -d --rm \
+  --name card-settlement-mock-erp \
+  --network corporate-card-settlement_card-settlement-net \
+  -p 127.0.0.1:8083:8083 \
+  -e POSTGRES_HOST=postgres-db \
+  -e POSTGRES_PORT=5432 \
+  -e MOCK_ERP_DB=mock_erp \
+  -e MOCK_ERP_DB_USER=mock_erp \
+  -e MOCK_ERP_DB_PASSWORD="$MOCK_ERP_DB_PASSWORD" \
+  card-settlement/mock-erp:local
+```
+
 ## 환경변수 (`.env.example` 기준)
 
 | 변수명 | 기본값 | 설명 |
