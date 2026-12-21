@@ -12,8 +12,8 @@ flowchart LR
   B -->|2. SSH 연결 확인\n(최대 5회×10초)| C["대상 ref 최신 deploy.sh\n임시 추출 후 1회 실행"]
   C -->|3. 스냅샷 & 빌드| D["현재 커밋 기록 +\n6개 앱 :rollback 태깅 +\ndocker compose build"]
   D -->|4. 배포 전 DB 백업| E["backup-db.sh\n(manifest + PG + Oracle)"]
-  E -->|5. 볼륨 유지 업데이트| F["db-migrate(Exit 0) ->\n8개 상시 서비스 up -d"]
-  F -->|6. 헬스체크| G{"전체 서비스\nActuator UP?"}
+  E -->|5. 볼륨 유지 업데이트| F["db-migrate 정상 종료(Exit 0) ->\n8개 상시 서비스 up -d"]
+  F -->|6. 헬스체크| G{"앱 서버 4개 Actuator UP &\n나머지 서비스 정상 상태?"}
   G -->|Yes| H["last_good_commit 기록 +\ndangling 이미지 정리"]
   G -->|No| I["자동 롤백\n(:rollback 이미지 + 직전 커밋 +\nlast_backup 경고)"]
   H --> J["if: always()\n러너 IP 제거 & SSH 키 정리"]
@@ -158,7 +158,7 @@ sudo -u deploy git clone https://github.com/card-settlement-team/corporate-card-
 ```
 
 ### 4.4 방화벽(UFW) 설정
-운영 환경에서는 `22`(SSH), `80`(HTTP→HTTPS 리다이렉트), `443`(HTTPS)만 외부에 개방합니다. DB(`1521`, `5432`)와 내부 API(`8080`, `8081`, `8082`)는 `docker-compose.prod.yml`에서 호스트 포트 바인딩 자체를 제거(`!reset []`)하므로 Docker iptables 우회 노출도 차단됩니다.
+운영 환경에서는 `22`(SSH), `80`(HTTP→HTTPS 리다이렉트), `443`(HTTPS)만 외부에 개방합니다. DB(`1521`, `5432`)와 내부 서비스(`8080`, `8081`, `8082`, `8083`, `3000`)는 `docker-compose.prod.yml`에서 호스트 포트 바인딩 자체를 제거(`!reset []`)하므로 Docker iptables 우회 노출도 차단됩니다.
 
 ```bash
 sudo ufw default deny incoming
@@ -272,11 +272,11 @@ sudo -u deploy ./infra/scripts/deploy.sh --ref develop --dry-run
 
 ### 호환성 한계
 1. **비하위호환(Destructive) 스키마 변경 시 롤백 실패**: 신규 마이그레이션에서 `DROP COLUMN`, `RENAME COLUMN`, 기본값 없는 `NOT NULL` 컬럼 추가, 제약조건 강화 등이 수행되면 직전 버전 애플리케이션이 구 스키마를 기대해 런타임 SQL 오류가 발생합니다.
-2. **Flyway `outOfOrder` / 검증 이슈**: 직전 버전 애플리케이션 코드에는 신규 버전의 `V*__*.sql` 파일이 없으므로, `spring.flyway.validate-on-migrate=true`(기본값) 환경에서는 `flyway_schema_history`에 기록된 상위 버전 마이그레이션이 로컬에 존재하지 않는 상태로 기동될 수 있습니다. (Flyway 기본 설정은 DB에 이미 적용된 더 높은 버전을 허용하지만, 체크섬 변경이나 삭제된 중간 마이그레이션이 있으면 기동이 실패합니다.)
+2. **`db-migrate` 기반 Flyway 검증 및 롤백 구조 (PR #55 이후)**: `backend` 런타임(`application.yml`)은 `spring.flyway.enabled: false`이며, 배포·기동 시 일회성 `db-migrate` 컨테이너가 `CCS_OWNER`로 Flyway 마이그레이션을 실행한 뒤 정상 종료(`Exited 0`)해야 `backend`가 기동됩니다. 롤백 시에는 직전 커밋의 `db-migrate`(직전 `card-settlement/backend:rollback` 이미지)가 실행되므로, DB의 `flyway_schema_history`에 실패(`success=0`) 이력이나 체크섬 불일치·중간 마이그레이션 누락이 남아 있으면 `db-migrate` 단계에서 실패해 `backend`가 기동되지 않습니다.
 3. **데이터 변환(Data Migration) 불가역성**: 마이그레이션 중 기존 행 데이터를 덮어쓴 경우 앱 롤백만으로 원복할 수 없습니다.
 
 ### 안전한 운영 배포 원칙 (Expand-and-Contract 패턴)
-1. **배포 전 DB 백업 필수**: Flyway 신규 마이그레이션이 포함된 배포 전에는 반드시 Oracle/PostgreSQL 백업을 먼저 수행합니다.
+1. **배포 전 자동 DB 백업 확인**: `deploy.sh`는 서비스 업데이트 직전 `backup-db.sh`로 Oracle·PostgreSQL·행 수 매니페스트를 자동 백업하고 경로를 `${DEPLOY_STATE_DIR}/last_backup`에 기록합니다. Flyway 신규 마이그레이션이 포함된 배포에서는 이 백업 생성 여부를 반드시 확인합니다.
 2. **하위 호환 우선(Expand)**: 신규 컬럼은 `NULL` 허용 또는 `DEFAULT` 값으로 추가하고, 기존 컬럼/테이블은 즉시 삭제하지 않습니다.
 3. **2단계 정리(Contract)**: 구버전으로 롤백할 가능성이 사라진 다음 릴리스에서 사용하지 않는 컬럼/제약을 제거합니다.
 4. **비하위호환 장애 시 복구**: 앱 자동 롤백 대신 ① 수정 마이그레이션(Forward-fix)을 배포하거나, ② 배포 직전 백업본으로 DB를 복구한 뒤 직전 버전 앱을 기동합니다.
@@ -300,5 +300,5 @@ sudo -u deploy ./infra/scripts/deploy.sh --ref develop --dry-run
 - [ ] **도메인 및 TLS 인증서 구성**: DNS A 레코드 연결, Certbot 발급, 서버 전용 `docker-compose.override.yml` 마운트 및 `pre`/`post` 자동 갱신 훅(`certbot renew --dry-run`)
 - [ ] **운영 `.env` 설정 (`chmod 600`)**: `JWT_SECRET`, Oracle/PostgreSQL 비밀번호, `MOCK_*_DB_PASSWORD`, `SIM_BASIC_AUTH_PASSWORD`, `NGINX_SERVER_NAME` 교체 (`change_me_*` 0건 확인)
 - [ ] **GitHub Environment 및 Secrets 등록**: `staging`/`production` 환경 생성(`production`은 Required reviewers 활성화), `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_PATH`, 지문 검증을 마친 `DEPLOY_SSH_KNOWN_HOSTS`, Lightsail 방화벽용 최소 권한 AWS 키·Variables 등록
-- [ ] **배포 드라이런 및 실배포**: GitHub Actions `deploy-cd`(`dry_run=true`) 확인 후 실배포 실행, `db-migrate` `Exited (0)`·8개 상시 컨테이너 Actuator `UP`·로그인·SPA 새로고침·제어판 Basic Auth 확인
+- [ ] **배포 드라이런 및 실배포**: GitHub Actions `deploy-cd`(`dry_run=true`) 확인 후 실배포 실행, 일회성 `db-migrate` 정상 종료(`Exited 0`), 앱 서버 4개(`backend`, `mock-card`, `mock-bank`, `mock-erp`) Actuator `UP` 및 나머지 서비스(`oracle-db`, `postgres-db`, `frontend`, `nginx`) 정상 상태·로그인·SPA 새로고침·제어판 Basic Auth 확인
 - [ ] **초기 비밀번호 보안 조치 및 백업 스케줄 등록**: 시연 계정 비밀번호 교체/접근 제한 적용, Oracle/PostgreSQL 정기 백업 설정

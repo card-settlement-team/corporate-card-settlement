@@ -27,7 +27,7 @@ docker run -d --rm \
   --name card-settlement-mock-erp \
   --network corporate-card-settlement_card-settlement-net \
   -p 127.0.0.1:8083:8083 \
-  -e POSTGRES_HOST=card-settlement-mock-postgres \
+  -e POSTGRES_HOST=postgres-db \
   -e POSTGRES_PORT=5432 \
   -e MOCK_ERP_DB=mock_erp \
   -e MOCK_ERP_DB_USER=mock_erp \

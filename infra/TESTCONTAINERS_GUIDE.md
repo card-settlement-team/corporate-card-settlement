@@ -98,11 +98,14 @@ static void registerExternalProperties(DynamicPropertyRegistry registry) {
 
 ---
 
-## 4. 실행 가능한 통합 테스트 예제 (JUnit 5 + Testcontainers)
+## 4. 설계 예제 (실제 구현은 `MockServerTestSupport`)
 
-아래 예제는 `mock-card`, `mock-bank`, `mock-erp`를 실제 컨테이너로 띄우고 정상 API 호출, 6종 장애 모드 전환(`DUPLICATE`, `WRONG_BILL`, `DELAY`, `NO_RESPONSE`, `BANK_RECORD_DIFF`, `FAILURE`), 그리고 테스트 종료 시 자동 리소스 정리까지 수행합니다.
+아래 코드는 `mock-card`, `mock-bank`, `mock-erp` 컨테이너 구성과 6종 장애 모드(`DUPLICATE`, `WRONG_BILL`, `DELAY`, `NO_RESPONSE`, `BANK_RECORD_DIFF`, `FAILURE`) 흐름을 설명하기 위한 **참고용 설계 예제**입니다.
 
-> 테스트 코드가 저장소 루트 하위의 `backend` 모듈에서 실행된다고 가정하여 `../infra/postgres/init/01-init-mock-dbs.sh` 경로를 참조합니다. (모듈 위치에 따라 경로를 조정하세요.)
+> **예제 클래스 및 의존성 한계 안내**:
+> - 이 예제는 독립 설명용으로 `PostgreSQLContainer`를 사용하지만, 실제 `backend/build.gradle`에는 `org.testcontainers:postgresql` 의존성을 추가하지 않았습니다.
+> - 저장소의 실제 통합 테스트 기반 클래스인 `backend/src/test/java/com/cardsettlement/support/MockServerTestSupport.java`는 별도 의존성 없이 `GenericContainer<>("postgres:16-alpine")`를 사용합니다. 실제 테스트를 추가할 때는 이 예제를 그대로 복사하지 말고 `MockServerTestSupport`를 상속·참조하세요.
+> - 테스트 코드가 저장소 루트 하위의 `backend` 모듈에서 실행된다고 가정하여 `../infra/postgres/init/01-init-mock-dbs.sh` 경로를 참조합니다.
 
 ```java
 package com.cardsettlement.integration;
@@ -354,7 +357,7 @@ class ExternalMockServersTestcontainersExample {
                 Map.class);
         String today = LocalDate.now().toString();
         Map daily = rest.getForObject(
-                bankBaseUrl() + "/transfers?date=" + today + "&withdrawAccountNo=100-000-000001&page=0&size=20",
+                bankBaseUrl() + "/transfers?date=" + today + "&withdrawAccountNo=100-000-000001",
                 Map.class);
         List<Map<String, Object>> items = (List<Map<String, Object>>) daily.get("items");
         Map<String, Object> target = items.stream()
@@ -410,5 +413,5 @@ class ExternalMockServersTestcontainersExample {
 
 ## 5. 리소스 정리 및 주의사항
 - **자동 정리**: `@Testcontainers` + `@Container`로 선언된 컨테이너는 테스트 클래스 종료 시 자동 정지·삭제되며, 비정상 종료 시에도 Testcontainers Ryuk 컨테이너가 잔존 컨테이너·네트워크를 회수합니다. 공유 `Network`는 `@AfterAll`에서 `NETWORK.close()`로 정리합니다.
-- **기존 개발 DB 보호**: Testcontainers는 완전히 격리된 임시 컨테이너와 익명 볼륨을 사용하므로, 로컬 개발용 `card-settlement-oracle`(1521) 및 `card-settlement-mock-postgres`(5434) 컨테이너·볼륨에 영향을 주지 않습니다.
+- **기존 개발 DB 보호**: Testcontainers는 완전히 격리된 임시 컨테이너와 익명 볼륨을 사용하므로, `docker-compose.yml` 기준 로컬 개발용 `oracle-db`(`ORACLE_PORT`, 기본 `1521`) 및 `postgres-db`(`POSTGRES_PORT`, 기본 `5432`) 컨테이너·볼륨에 영향을 주지 않습니다.
 - **인증 헤더 주의**: 컨테이너에 직접 HTTP 호출(`http://localhost:<mappedPort>`)할 때는 Nginx를 거치지 않으므로 `/sim/**`에 Basic Auth 헤더가 필요하지 않습니다. Nginx를 경유하는 E2E 테스트에서만 Basic Auth를 첨부합니다.

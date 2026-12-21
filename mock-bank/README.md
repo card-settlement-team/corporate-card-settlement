@@ -14,7 +14,7 @@
 |---|---|---|
 | `IF-BANK-001` | `POST /transfers` | 이체 실행 (`Idempotency-Key` 멱등 보장, `transferNo` UNIQUE, 커밋 후 모드별 응답 제어) |
 | `IF-BANK-002` | `GET /transfers/{transferNo}` | 이체 상태 및 처리 금액 조회 (미존재 시 `404 TRANSFER_NOT_FOUND`) |
-| `IF-BANK-003` | `GET /transfers?date={YYYY-MM-DD}&withdrawAccountNo=&page=1&size=1000` | 일자별 이체 내역 조회 (`BANK_RECORD_DIFF` 모드 시 대상 이체 금액 차이 반환) |
+| `IF-BANK-003` | `GET /transfers?date={YYYY-MM-DD}&withdrawAccountNo={계좌번호}` | 일자별 이체 내역 조회 (`BANK_RECORD_DIFF` 모드 시 대상 이체 금액 차이 반환) |
 | `IF-SIM-001` | `GET /sim/mode`, `POST /sim/mode` | 시뮬레이션 모드 조회·변경 (`NORMAL`, `DELAY`, `NO_RESPONSE`, `BANK_RECORD_DIFF`, 재시작 시 `NORMAL` 초기화) |
 | Health | `GET /actuator/health` | 서버 및 DB 상태 확인 |
 
@@ -48,7 +48,7 @@ cd mock-bank
 
 ## Docker 이미지 빌드 및 실행 (백엔드 연동용)
 
-기존 PostgreSQL 컨테이너(`card-settlement-mock-postgres`, 네트워크 `corporate-card-settlement_card-settlement-net`)와 함께 실행하는 예시입니다.
+`docker-compose.yml`의 PostgreSQL 서비스(`postgres-db`, 네트워크 `corporate-card-settlement_card-settlement-net`)와 함께 실행하는 예시입니다.
 
 ```bash
 # 1. 이미지 빌드
@@ -60,7 +60,7 @@ docker run -d --rm \
   --name card-settlement-mock-bank \
   --network corporate-card-settlement_card-settlement-net \
   -p 127.0.0.1:8082:8082 \
-  -e POSTGRES_HOST=card-settlement-mock-postgres \
+  -e POSTGRES_HOST=postgres-db \
   -e POSTGRES_PORT=5432 \
   -e MOCK_BANK_DB=mock_bank \
   -e MOCK_BANK_DB_USER=mock_bank \
@@ -90,7 +90,7 @@ curl -i -X POST http://localhost:8082/transfers \
 # 2. 이체 상태 조회 (IF-BANK-002)
 curl -i http://localhost:8082/transfers/TRF-202612-C01-001
 
-# 3. 무응답 모드 전환 (IF-SIM-001, 기본 5000ms > 백엔드 3초 타임아웃)
+# 3. 무응답 모드 전환 (IF-SIM-001, 5000ms 지연 > 백엔드 3초 타임아웃 / delayMillis 미지정 시 기본값 60초)
 curl -i -X POST http://localhost:8082/sim/mode \
   -H "Content-Type: application/json" \
   -d '{"mode":"NO_RESPONSE","delayMillis":5000}'
