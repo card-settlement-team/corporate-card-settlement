@@ -1,6 +1,6 @@
-# 법인카드 정산 시스템 E2E 검증 및 발표 시연 시나리오 가이드
+# 법인카드 정산 시스템 E2E 검증 및 시연 시나리오 가이드
 
-이 문서는 최신 설계 문서(`기획서 v0.0.9`, `API·인터페이스·테이블 정의서 v0.0.14`)와 실제 구현된 백엔드 컨트롤러·DTO·상태 상수를 기준으로 전체 정산 업무(정상 시나리오 + 이체 2인 승인 + 6종 장애 시나리오), 시연 데이터 백업·복구 관리, 그리고 12월 11일 발표 전 전체 E2E 체크리스트를 정리한 런북입니다.
+이 문서는 최신 설계 문서(`기획서 v0.0.9`, `API·인터페이스·테이블 정의서 v0.0.14`)와 실제 구현된 백엔드 컨트롤러·DTO·상태 상수를 기준으로 전체 정산 업무(정상 시나리오 + 이체 2인 승인 + 6종 장애 시나리오), 시연 데이터 백업·복구 관리, 그리고 전체 E2E 검증 체크리스트를 정리한 런북입니다.
 
 ---
 
@@ -21,7 +21,7 @@
 - **카드사 A (`C01`) — 김팀장 카드**: `cardRefNo = C01-0000000001`, 뒷자리 `1001`, 소지자 `김팀장`
 - **카드사 B (`C02`) — 이재무 카드**: `cardRefNo = C02-0000000001`, 뒷자리 `2001`, 소지자 `이재무`
 
-> **주의 (월 마감 제약)**: `MonthlyClosingService`는 **종료된 과거 월만 마감**을 허용합니다(`!closingMonth.isBefore(YearMonth.now())` 시 `400 INVALID_CLOSING_MONTH`). 2026년 12월 시연 시 마감·청구 대사·이체 대상 월은 **`2026-11`**을 사용하며, 제어판 `[카드 사용 발생]` 화면의 **사용 일시 `'지난달'`** 옵션(PR #29)으로 2026년 11월 거래를 생성합니다.
+> **주의 (월 마감 제약)**: `MonthlyClosingService`는 **종료된 과거 월만 마감**을 허용합니다(`!closingMonth.isBefore(YearMonth.now())` 시 `400 INVALID_CLOSING_MONTH`). 2026년 12월 시연 시 마감·청구 대사·이체 대상 월은 **`2026-11`**을 사용하며, 제어판 `[카드 사용 발생]` 화면의 **사용 일시 `'지난달'`** 옵션으로 2026년 11월 거래를 생성합니다.
 
 ---
 
@@ -66,7 +66,7 @@
 | **3. `DELAY`** (은행 응답 지연 처리) | `POST /sim/bank/mode`<br>`{"mode":"DELAY","delayMillis":2000}` | 이체 승인 시 설정 시간(약 2초) 지연 후 타임아웃 이내이면 정상 `DONE` 응답 확인 | `POST /sim/bank/mode`<br>`{"mode":"NORMAL"}` |
 | **4. `NO_RESPONSE`** (은행 무응답 및 자동/수동 재조회 복구) | `POST /sim/bank/mode`<br>`{"mode":"NO_RESPONSE","delayMillis":3000}` | 이체 승인 시 클라이언트 타임아웃으로 **`PROCESSING`(처리 중)** 전환(모의 은행 DB에는 실제 이체 완료 저장). 백엔드가 **30초마다 같은 이체번호(`transferNo`)로 자동 재조회**하며, **5회 안에 확정되지 않으면 `MANUAL_CHECK`(수동 확인 필요)**로 전환.<br>`NORMAL` 복구 후 다음 자동 재조회 주기에서 **`DONE`** 확인 또는 화면의 **`[다시 조회]`**(`POST /api/transfers/{transferNo}/inquiry`)로 즉시 `DONE` 확인 | `POST /sim/bank/mode`<br>`{"mode":"NORMAL"}` 후 자동 재조회 대기 또는 화면 `[다시 조회]` 클릭 |
 | **5. `BANK_RECORD_DIFF`** (은행 이체 대사 불일치 감지) | `POST /sim/bank/mode`<br>`{"mode":"BANK_RECORD_DIFF","diffAmount":5000,"transferNo":"<이체번호>"}` | `POST /api/reconciliations/bank-transfers?date=YYYY-MM-DD` 실행 → 모의 은행 이체 내역 금액 `+5,000원` 변조 및 대사 `mismatchCount >= 1` 감지 | `POST /sim/bank/mode`<br>`{"mode":"NORMAL"}` 후 은행 이체 대사 재실행 |
-| **6. `ERP FAILURE`** (ERP 장애 및 복구 재전송) | `POST /sim/erp/mode`<br>`{"mode":"FAILURE"}` | `POST /journals` 호출 시 `503 ERP_UNAVAILABLE` 반환(미저장) → `NORMAL` 복구 후 재전송 성공 및 `GET /sim/erp/journals`로 `requestCount` 확인 *(※ 백엔드 아웃박스 연동은 팀원 PR 병합 후 추가 검증)* | `POST /sim/erp/mode`<br>`{"mode":"NORMAL"}` |
+| **6. `ERP FAILURE`** (ERP 장애 및 복구 자동 재전송) | `POST /sim/erp/mode`<br>`{"mode":"FAILURE"}` | 결의 승인(정상 전표) 또는 승인 거래 취소·수집(반대 분개 `REVERSAL`) 시 아웃박스가 10초 주기로 전송 시도 → `503 ERP_UNAVAILABLE` 응답으로 `GET /api/erp-outbox` 상태 **`RETRY_WAIT`** 전환(결의 승인은 성공 유지, 모의 ERP 미수신) → `NORMAL` 복구 후 30초 재시도 주기(`FIRST_RETRY_DELAY`)에서 자동 **`SENT`** 전환 및 `GET /sim/erp/journals` 수신(`requestCount = 1`, 중복 0건) 확인 | `POST /sim/erp/mode`<br>`{"mode":"NORMAL"}` 후 자동 재전송 대기 |
 
 ---
 
@@ -76,7 +76,7 @@
 
 > **핵심 원칙**:
 > - **2026년 11월 마감을 미리 실행하지 않습니다.** (`GET /api/closings/2026-11` → `status: "OPEN"` 유지)
-> - 2026년 11월 기초 거래가 필요하면 PR #29 제어판 `[카드 사용 발생]`의 **사용 일시 `'지난달'`** 기능을 활용해 준비합니다.
+> - 2026년 11월 기초 거래가 필요하면 제어판 `[카드 사용 발생]`의 **사용 일시 `'지난달'`** 기능을 활용해 준비합니다.
 > - 로컬 환경에서 실행할 때는 스크립트 앞에 `USE_PROD_COMPOSE=false`를 붙입니다. Staging/운영 서버에서는 생략합니다(기본값 `true`).
 
 ### 5-1. 전체 8개 서비스 초기 상태 확인
@@ -104,7 +104,7 @@ curl -ksS -u "$SIM_AUTH" -X POST "$BASE_URL/sim/erp/mode"  -H "Content-Type: app
 
 ls -lh /var/backups/card-settlement/demo-baseline
 ```
-> 생성 파일: `postgres_<YYYYMMDD_HHMMSS>.sql.gz`(+`.sha256`, `mock_card`/`mock_bank`/`mock_erp` 전체 포함), `oracle_data_<YYYYMMDD_HHMMSS>.tar.gz`(+`.sha256`).
+> 생성 파일: `postgres_<YYYYMMDD_HHMMSS>.sql.gz`(+`.sha256`, `mock_card`/`mock_bank`/`mock_erp` 전체 포함), `oracle_data_<YYYYMMDD_HHMMSS>.tar.gz`(+`.sha256`), `manifest_<YYYYMMDD_HHMMSS>.txt`(+`.sha256`, DB 테이블별 행 수 기록).
 
 ### 5-4. 전체 리허설 실행
 - 2절(정상 시나리오 — 11월 마감 `CONFIRMED` 포함), 3절(이체 2인 승인), 4절(장애 6종)을 실제 브라우저와 API로 리허설합니다.
@@ -112,9 +112,8 @@ ls -lh /var/backups/card-settlement/demo-baseline
 ### 5-5. 백업 체크섬 검증
 ```bash
 cd /var/backups/card-settlement/demo-baseline
-sha256sum -c postgres_<TS>.sql.gz.sha256
-sha256sum -c oracle_data_<TS>.tar.gz.sha256
-# macOS 로컬일 경우: shasum -a 256 -c <파일명>.sha256
+sha256sum -c manifest_<TS>.txt.sha256 postgres_<TS>.sql.gz.sha256 oracle_data_<TS>.tar.gz.sha256
+# macOS 로컬일 경우: shasum -a 256 -c manifest_<TS>.txt.sha256 postgres_<TS>.sql.gz.sha256 oracle_data_<TS>.tar.gz.sha256
 ```
 
 ### 5-6. 시연 시작점으로 데이터 복구 (`restore-db.sh`)
@@ -122,14 +121,13 @@ sha256sum -c oracle_data_<TS>.tar.gz.sha256
 cd /opt/corporate-card-settlement
 ./infra/scripts/restore-db.sh --confirm \
   --postgres-backup /var/backups/card-settlement/demo-baseline/postgres_<TS>.sql.gz \
-  --oracle-backup   /var/backups/card-settlement/demo-baseline/oracle_data_<TS>.tar.gz
+  --oracle-backup   /var/backups/card-settlement/demo-baseline/oracle_data_<TS>.tar.gz \
+  --manifest        /var/backups/card-settlement/demo-baseline/manifest_<TS>.txt
 ```
-> `restore-db.sh`는 내부적으로 `.sha256` 무결성을 재검증한 뒤 `mock_card`, `mock_bank`, `mock_erp` 연결을 안전하게 종료하고 복원하며, 기존 Docker 볼륨을 삭제하지 않습니다.
+> `restore-db.sh`는 내부적으로 `.sha256` 무결성 검증, `backend`·모의 서버 3종 중지, PostgreSQL/Oracle 복원, `flyway_schema_history`·매니페스트 행 수 대조 검증을 수행한 뒤 `db-migrate` 성공 확인 후 기존 실행 서비스만 자동 재기동합니다(기존 Docker 볼륨 미삭제, 모의 서버 재기동 시 자동 `NORMAL` 초기화).
 
-### 5-7. 서비스 재기동 및 헬스체크
+### 5-7. 복구 후 헬스체크
 ```bash
-# 복구 직후 모의 서버 및 백엔드 재기동 (모의 서버는 재시작 시 자동 NORMAL 초기화)
-docker compose -f docker-compose.yml -f docker-compose.prod.yml restart mock-card mock-bank mock-erp backend
 ./infra/scripts/healthcheck-diagnose.sh --verbose
 ```
 
@@ -153,12 +151,11 @@ curl -ksS -u "$SIM_AUTH" "$BASE_URL/sim/erp/journals"
 
 ---
 
-## 6. 12월 11일 발표 전 전체 E2E 테스트 체크리스트
+## 6. 전체 E2E 검증 체크리스트
 
-- [ ] **인프라·보안**: 8개 컨테이너 healthy (`healthcheck-diagnose.sh --verbose` 통과), Nginx `80/443` 외 포트 비노출, `/sim/**` Basic Auth 적용, 외부 `/journals`·`/transactions`·`/transfers`·`/actuator/**` `403` 차단
+- [ ] **인프라·보안**: 8개 상시 컨테이너 healthy & `db-migrate` `Exited (0)` (`healthcheck-diagnose.sh --verbose` 통과), `backend` 내 `DB_OWNER_*` 미노출, Nginx `80/443` 외 포트 비노출, `/sim/**` Basic Auth 적용, 외부 `/journals`·`/transactions`·`/transfers`·`/actuator/**` `403` 차단
 - [ ] **인증·내부 통제**: JWT 로그인, 5회 실패 잠금 및 관리자 해제(`admin`), 사용자 감사 이력 조회 확인
 - [ ] **정상 정산 흐름**: 제어판 `'지난달'` 카드 승인(`C01-0000000007`) → 거래 즉시 수신(`savedCount >= 1`) → `kim.employee` 결의 제출 → `kim.manager` 승인(`POST /api/claims/{claimId}/approve`, 예산 통제·전표 생성) → `finance.lee` `2026-11` 월 마감·청구 대사(**`CONFIRMED`**)
 - [ ] **이체 2인 승인**: `finance.lee` 등록(`PENDING`, 은행 미전송) → 본인 승인 `403` 차단 → `finance.park` 승인(`202` → `DONE`) → 동일 키 멱등 재생 & 다른 키 `409` 차단 → 은행 이체 대사(`mismatchCount=0`)
-- [ ] **장애 6종 및 복구**: `DUPLICATE`(신규 거래 1건 저장·`duplicateCount` 증가), `WRONG_BILL`(`MISMATCH`→복구 후 `CONFIRMED`), `DELAY`, `NO_RESPONSE`(`PROCESSING`→30초 자동 재조회/5회 초과 `MANUAL_CHECK`→`NORMAL` 복구 후 자동 또는 `[다시 조회]`로 `DONE`), `BANK_RECORD_DIFF`, `ERP FAILURE`(복구 후 재전송·`requestCount` 확인)
-- [ ] **ERP 아웃박스 실연동** *(백엔드 PR 병합 후)*: 결의 승인→아웃박스→ERP 수신, `FAILURE` 시 승인 성공/전송 실패, `NORMAL` 복구 자동 재전송, 반대 분개 ERP 전송
+- [ ] **장애 6종 및 복구**: `DUPLICATE`(신규 거래 1건 저장·`duplicateCount` 증가), `WRONG_BILL`(`MISMATCH`→복구 후 `CONFIRMED`), `DELAY`, `NO_RESPONSE`(`PROCESSING`→30초 자동 재조회/5회 초과 `MANUAL_CHECK`→`NORMAL` 복구 후 자동 또는 `[다시 조회]`로 `DONE`), `BANK_RECORD_DIFF`, `ERP FAILURE`(승인 성공·아웃박스 `RETRY_WAIT`→`NORMAL` 복구 후 자동 `SENT`·반대 분개 `REVERSAL` 전송·`requestCount = 1` 확인)
 - [ ] **백업·복구 리허설**: 11월 마감 미실행(`OPEN`) 상태에서 기준점 `backup-db.sh` 생성 → 리허설(11월 마감 실행 포함) → 체크섬 확인 → `restore-db.sh --confirm` 원복 → `GET /api/closings/2026-11` `OPEN` 원복 확인

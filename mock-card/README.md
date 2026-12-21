@@ -15,10 +15,10 @@
 | `IF-CARD-001` | `GET /transactions?from=&to=&page=1&size=1000` | `registeredAt` 기준 승인·취소 거래 조회 (시작 포함·종료 제외, 최대 7일, `DUPLICATE` 시 응답 중복) |
 | `IF-CARD-002` | `GET /bills?month={YYYY-MM}` | 월별 카드사 청구 총액·건수 조회 (승인 합계 − 취소 합계) |
 | `IF-CARD-003` | `GET /bills/details?month={YYYY-MM}&cardCompanyCode={code}&page=1&size=1000` | 월별·카드사별 청구 상세 조회 (취소도 양수 `billedAmount`, 총액과 일관성 보장) |
-| `IF-SIM-001` | `GET /sim/mode`, `POST /sim/mode` | 카드사 모드 조회·변경 (`NORMAL`, `WRONG_BILL`, `DUPLICATE`) |
+| `IF-SIM-001` | `GET /sim/mode`, `POST /sim/mode` | 카드사 모드 조회·변경 (`NORMAL`, `WRONG_BILL`, `DUPLICATE`, 재시작 시 `NORMAL` 초기화) |
 | `IF-SIM-002` | `POST /sim/transactions` | 카드 승인(`APPROVAL`) 및 전액 취소(`CANCEL`) 거래 발생 |
 | `IF-SIM-003` | `GET /sim/cards?cardCompanyCode=` | 제어판용 카드 목록 조회 (카드사별 필터 지원) |
-| `IF-SIM-004` | `GET /sim/transactions?cardCompanyCode=&limit=20` | 제어판용 최근 미취소 승인 거래 조회 |
+| `IF-SIM-004` | `GET /sim/transactions?cardCompanyCode=&cardRefNo=&limit=20` | 제어판용 최근 미취소 승인 거래 조회 |
 | Health | `GET /actuator/health` | 서버 및 DB 상태 확인 |
 
 ## Docker 이미지 빌드 및 실행

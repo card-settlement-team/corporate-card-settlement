@@ -14,7 +14,8 @@
 |---|---|---|
 | `IF-BANK-001` | `POST /transfers` | 이체 실행 (`Idempotency-Key` 멱등 보장, `transferNo` UNIQUE, 커밋 후 모드별 응답 제어) |
 | `IF-BANK-002` | `GET /transfers/{transferNo}` | 이체 상태 및 처리 금액 조회 (미존재 시 `404 TRANSFER_NOT_FOUND`) |
-| `IF-SIM-001` | `GET /sim/mode`, `POST /sim/mode` | 시뮬레이션 모드 조회·변경 (`NORMAL`, `DELAY`, `NO_RESPONSE`) |
+| `IF-BANK-003` | `GET /transfers?date={YYYY-MM-DD}&withdrawAccountNo=&page=1&size=1000` | 일자별 이체 내역 조회 (`BANK_RECORD_DIFF` 모드 시 대상 이체 금액 차이 반환) |
+| `IF-SIM-001` | `GET /sim/mode`, `POST /sim/mode` | 시뮬레이션 모드 조회·변경 (`NORMAL`, `DELAY`, `NO_RESPONSE`, `BANK_RECORD_DIFF`, 재시작 시 `NORMAL` 초기화) |
 | Health | `GET /actuator/health` | 서버 및 DB 상태 확인 |
 
 ## 환경변수 (`.env.example` 기준)
@@ -92,7 +93,7 @@ curl -i http://localhost:8082/transfers/TRF-202612-C01-001
 # 3. 무응답 모드 전환 (IF-SIM-001, 기본 5000ms > 백엔드 3초 타임아웃)
 curl -i -X POST http://localhost:8082/sim/mode \
   -H "Content-Type: application/json" \
-  -d '{"mode":"NO_RESPONSE","delayMs":5000}'
+  -d '{"mode":"NO_RESPONSE","delayMillis":5000}'
 
 # 4. 정상 모드 복구
 curl -i -X POST http://localhost:8082/sim/mode \

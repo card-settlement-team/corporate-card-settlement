@@ -3,6 +3,8 @@
 이 문서는 백엔드(`backend`) 통합 테스트에서 실제 `mock-card`, `mock-bank`, `mock-erp` Docker 이미지를 Testcontainers로 띄워 외부 기관 연동과 장애 시나리오를 실증(proof)하는 방법과 실행 가능한 예제 코드를 제공합니다.
 
 > 기준: `v0.0.14` 인터페이스·테이블 정의서, `mock-card` / `mock-bank` / `mock-erp` Dockerfile 및 `application.yml`, `backend/src/main/resources/application.yml`
+>
+> **CI 및 실제 테스트 반영 현황**: `.github/workflows/backend-ci.yml`은 테스트 실행 전 `card-settlement/mock-{card,bank,erp}:local` 이미지를 자동 빌드하며, `backend/src/test/java/com/cardsettlement/support/MockServerTestSupport.java` 기반 실모의서버 통합 테스트(`CardTransactionCollectMockCardTest`, `CardBillReconMockCardTest` 등)가 이 구성을 사용합니다.
 
 ---
 
